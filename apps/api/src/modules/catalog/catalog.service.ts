@@ -1237,15 +1237,20 @@ export class CatalogService {
     }
   }
 
-  async listPublicRestaurants(pagination: {
-    skip: number;
-    take: number;
-  }): Promise<{ items: RestaurantProfile[]; total: number }> {
-    return this.restaurants.listPublic(pagination);
-  }
-
   async getPublicRestaurant(restId: string): Promise<RestaurantProfile> {
     return this.restaurants.getPublic(restId);
+  }
+
+  async countActiveOffers(restId: string): Promise<number> {
+    const now = new Date();
+    return this.dataSource
+      .getRepository(Offer)
+      .createQueryBuilder('o')
+      .where(
+        'o.rest_id = :restId AND o.is_active = true AND o.starts_at <= :now AND o.expires_at > :now',
+        { restId, now },
+      )
+      .getCount();
   }
 
   async listPublicCategories(

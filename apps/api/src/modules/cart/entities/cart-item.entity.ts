@@ -45,6 +45,7 @@ export class CartItem {
   @Column({ type: 'bigint', nullable: true }) prod_id!: string | null;
   @Column({ type: 'bigint', nullable: true }) offer_id!: string | null;
   @Column({ type: 'integer' }) quantity!: number;
+  @Column({ type: 'text', nullable: true }) notes!: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at!: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at!: Date;
 }

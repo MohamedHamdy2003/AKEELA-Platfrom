@@ -119,24 +119,6 @@ export class RestaurantsService {
     return profile.rest_id;
   }
 
-  async listPublic(pagination: { skip: number; take: number }) {
-    const [items, total] = await this.dataSource
-      .getRepository(RestaurantProfile)
-      .createQueryBuilder('r')
-      .innerJoin(
-        'users',
-        'u',
-        "u.user_id = r.user_id AND u.role = 'Restaurant' AND u.is_active = true AND u.email_verified_at IS NOT NULL",
-      )
-      .where("r.activation_status = 'Active' AND r.is_active = true")
-      .orderBy('r.created_at', 'DESC')
-      .addOrderBy('r.rest_id', 'DESC')
-      .skip(pagination.skip)
-      .take(pagination.take)
-      .getManyAndCount();
-    return { items, total };
-  }
-
   async getPublic(restId: string): Promise<RestaurantProfile> {
     const profile = await this.dataSource
       .getRepository(RestaurantProfile)

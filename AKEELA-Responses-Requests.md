@@ -180,7 +180,7 @@ Product-addon PUT returns `200` for both a new link and an update. Linking an un
 
 | Method | Route | Purpose | Request | Response data |
 |---|---|---|---|---|
-| GET | `/restaurants` | Browse active restaurants. | Query: `page=1&per_page=20` | `200` · List<PublicRestaurant> |
+| GET | `/restaurants` | Browse active restaurants ranked by open status, menu availability, demand, reliability, loyalty, active offers, and freshness. | Query: `page=1&per_page=20&open_only=false` | `200` · List<PublicRestaurant> |
 | GET | `/restaurants/{rest_id}` | Read public restaurant details and opening hours. | No body | `200` · PublicRestaurant |
 | GET | `/restaurants/{rest_id}/categories` | Read categories in display order. | Query: `page=1&per_page=20` | `200` · List<PublicCategory> |
 | GET | `/restaurants/{rest_id}/products` | Browse products; optionally filter by category. | Query: `page=1&per_page=20&cat_id=100` | `200` · List<PublicProduct> |
@@ -549,7 +549,8 @@ For Restaurant users, `profile` contains `RestaurantProfile` plus `user_id` and 
   "latitude": "30.5965000",
   "opens_at": "10:00:00",
   "closes_at": "02:00:00",
-  "is_open": true
+  "is_open": true,
+  "active_offers_count": 2
 }
 ```
 
@@ -607,6 +608,7 @@ For Restaurant users, `profile` contains `RestaurantProfile` plus `user_id` and 
       "offer_id": null,
       "item_name": "Burger",
       "item_image_url": "https://example.com/burger.jpg",
+      "notes": "بدون بصل",
       "quantity": 2,
       "unit_price": "100.00",
       "subtotal": "200.00",
@@ -666,6 +668,7 @@ Item `subtotal` excludes addons. `line_total` includes them. Cart `subtotal` exc
         "offer_id": null,
         "item_name": "Burger",
         "item_image_url": "https://example.com/burger.jpg",
+        "notes": "بدون بصل",
         "quantity": 2,
         "unit_price": "100.00",
         "subtotal": "200.00",
@@ -729,6 +732,7 @@ Item `subtotal` excludes addons. `line_total` includes them. Cart `subtotal` exc
       "prod_id": "200",
       "offer_id": null,
       "item_name": "Burger",
+      "notes": "بدون بصل",
       "unit_price": "100.00",
       "quantity": 2,
       "subtotal": "200.00",
@@ -773,6 +777,7 @@ Order names, prices, address, fee, and item/addon totals are saved checkout valu
       "prod_id": "200",
       "offer_id": null,
       "item_name": "Burger",
+      "notes": "بدون بصل",
       "unit_price": "100.00",
       "quantity": 2,
       "subtotal": "200.00",

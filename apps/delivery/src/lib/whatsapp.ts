@@ -81,6 +81,9 @@ export function buildDriverOrderWhatsAppMessage(
     lines.push('', '*الأصناف:*');
     for (const item of order.items) {
       lines.push(`• ${item.item_name} × ${item.quantity}`);
+      if (item.notes?.trim()) {
+        lines.push(`  ملاحظة: ${item.notes.trim()}`);
+      }
       for (const addon of item.addons) {
         lines.push(`  + ${addon.addon_name} × ${addon.quantity}`);
       }

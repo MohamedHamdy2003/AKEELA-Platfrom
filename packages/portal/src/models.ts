@@ -324,6 +324,7 @@ export interface Order extends OrderSummary {
   items: Array<{
     order_item_id: string;
     item_name: string;
+    notes?: string | null;
     quantity: number;
     unit_price: string;
     subtotal: string;

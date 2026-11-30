@@ -859,6 +859,7 @@ export interface PublicRestaurantResponse {
   opens_at: string;
   closes_at: string;
   is_open: boolean;
+  active_offers_count: number;
 }
 
 export interface PublicCategoryResponse {

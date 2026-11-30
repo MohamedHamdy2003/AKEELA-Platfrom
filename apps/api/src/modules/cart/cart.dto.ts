@@ -13,12 +13,18 @@ import {
   Length,
   Matches,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
+const trimNullable = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+};
 export class AddonChoiceDto {
   @ApiProperty({
     type: 'string',
@@ -106,6 +112,20 @@ export class AddCartItemDto {
   @ValidateNested({ each: true })
   @Type(() => AddonChoiceDto)
   addons?: AddonChoiceDto[];
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Optional per-item preparation note (e.g. "بدون بصل"). Blank text is treated as null. Items with different notes stay as separate cart lines.',
+    nullable: true,
+    maxLength: 500,
+    example: 'بدون بصل',
+    required: false,
+  })
+  @Transform(trimNullable)
+  @ValidateIf((_o, v: unknown) => v !== undefined && v !== null)
+  @IsString({ message: 'Enter item notes as text.' })
+  @MaxLength(500, { message: 'Item notes must be 500 characters or fewer.' })
+  notes?: string | null;
 }
 export class UpdateCartItemDto {
   @ApiProperty({
@@ -137,6 +157,20 @@ export class UpdateCartItemDto {
   @ValidateNested({ each: true })
   @Type(() => AddonChoiceDto)
   addons?: AddonChoiceDto[];
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Optional per-item preparation note. Send null or empty text to clear; omit to keep unchanged.',
+    nullable: true,
+    maxLength: 500,
+    example: 'بدون بصل',
+    required: false,
+  })
+  @Transform(trimNullable)
+  @ValidateIf((_o, v: unknown) => v !== undefined && v !== null)
+  @IsString({ message: 'Enter item notes as text.' })
+  @MaxLength(500, { message: 'Item notes must be 500 characters or fewer.' })
+  notes?: string | null;
 }
 export class DeliveryAddressDto {
   @ApiProperty({

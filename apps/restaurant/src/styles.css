@@ -1296,6 +1296,27 @@ tbody tr:last-child .badge[data-tooltip]:focus-visible::after {
   color: var(--brand-text);
   white-space: nowrap;
 }
+.order-item-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  margin-inline-start: 44px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--brand-primary) 8%, var(--brand-surface));
+  border: 1px solid
+    color-mix(in srgb, var(--brand-primary) 24%, var(--brand-border));
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--brand-text);
+  word-break: break-word;
+}
+.order-item-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-primary);
+}
 .order-addons-list {
   margin-top: 8px;
   margin-inline-start: 44px;

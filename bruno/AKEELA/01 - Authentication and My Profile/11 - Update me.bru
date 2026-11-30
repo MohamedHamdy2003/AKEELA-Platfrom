@@ -29,5 +29,5 @@ tests {
 }
 
 docs {
-  Updates shared fields. Customers may add cus_avatar_url (URL or null). Pending/Suspended restaurant edits return 403.
+  Updates shared fields. To upload a customer profile photo from a device (compressed to WebP and stored by the server), use PUT /customer/avatar in folder 15. Send cus_avatar_url: null here only to clear it. Pending/Suspended restaurant edits return 403.
 }

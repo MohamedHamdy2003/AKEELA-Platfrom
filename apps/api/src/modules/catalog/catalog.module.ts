@@ -10,6 +10,7 @@ import { PublicMenuController } from './public-menu.controller';
 import { PublicOffersController } from './public-offers.controller';
 import { PublicSearchController } from './public-search.controller';
 import { OffersFeedService } from './offers-feed.service';
+import { RestaurantsFeedService } from './restaurants-feed.service';
 import { CatalogSearchService } from './search.service';
 
 @Module({
@@ -27,8 +28,14 @@ import { CatalogSearchService } from './search.service';
     CatalogService,
     CatalogSearchService,
     OffersFeedService,
+    RestaurantsFeedService,
     OfferExpirationScheduler,
   ],
-  exports: [CatalogService, CatalogSearchService, OffersFeedService],
+  exports: [
+    CatalogService,
+    CatalogSearchService,
+    OffersFeedService,
+    RestaurantsFeedService,
+  ],
 })
 export class CatalogModule {}
