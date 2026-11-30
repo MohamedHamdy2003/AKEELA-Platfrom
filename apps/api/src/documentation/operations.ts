@@ -515,7 +515,8 @@ export const operations: OperationDoc[] = [
     method: 'get',
     path: '/api/v1/restaurants',
     tag: '09. Public Restaurant Menu',
-    summary: 'Browse active restaurants.',
+    summary:
+      'Browse active restaurants ranked by open status, menu availability, demand, reliability, loyalty, active offers, and freshness.',
     status: 200,
     model: 'List<PublicRestaurant>',
   },
@@ -653,7 +654,7 @@ export const operations: OperationDoc[] = [
     path: '/api/v1/customer/cart/items',
     tag: '11. Customer Cart',
     summary:
-      'Add a product or offer, quantity, and chosen addons; create the cart if needed.',
+      'Add a product or offer, quantity, chosen addons, and optional per-item note; create the cart if needed.',
     status: 201,
     model: 'Cart',
     bodyExample: {
@@ -662,16 +663,22 @@ export const operations: OperationDoc[] = [
       offer_id: null,
       quantity: 2,
       addons: [{ addon_id: '300', quantity: 2 }],
+      notes: 'بدون بصل',
     },
   },
   {
     method: 'patch',
     path: '/api/v1/customer/cart/items/{cart_item_id}',
     tag: '11. Customer Cart',
-    summary: 'Update quantity and addon choices for an owned item.',
+    summary:
+      'Update quantity, addon choices, or per-item note for an owned item.',
     status: 200,
     model: 'Cart',
-    bodyExample: { quantity: 2, addons: [{ addon_id: '300', quantity: 2 }] },
+    bodyExample: {
+      quantity: 2,
+      addons: [{ addon_id: '300', quantity: 2 }],
+      notes: 'بدون بصل',
+    },
   },
   {
     method: 'delete',

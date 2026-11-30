@@ -357,6 +357,7 @@ erDiagram
 │ prod_id             BIGINT          NULL         │
 │ offer_id            BIGINT          NULL         │
 │ item_name           VARCHAR(150)    NN, SNAPSHOT │
+│ notes               TEXT            NULL, SNAP.  │
 │ unit_price          DECIMAL(12,2)   NN, SNAPSHOT │
 │ quantity            INTEGER         NN           │
 │ subtotal            DECIMAL(12,2)   GENERATED    │
@@ -519,6 +520,7 @@ WHERE status IN ('Delivered', 'Rejected', 'Cancelled', 'Failed');
 │ prod_id            BIGINT          NULL │
 │ offer_id           BIGINT          NULL │
 │ quantity           INTEGER         NN   │
+│ notes              TEXT            NULL │
 │ created_at         TIMESTAMP       NN   │
 │ updated_at         TIMESTAMP       NN   │
 └─────────────────────────────────────────┘

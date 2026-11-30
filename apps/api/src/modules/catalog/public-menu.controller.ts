@@ -13,6 +13,8 @@ import {
   PublicRestaurantResponse,
 } from './catalog.dto';
 import { CatalogService } from './catalog.service';
+import { ListPublicRestaurantsQuery } from './restaurants-feed.dto';
+import { RestaurantsFeedService } from './restaurants-feed.service';
 import { RestaurantProfile } from '../restaurants/entities/restaurant-profile.entity';
 import { Category } from './entities/category.entity';
 import { Product } from './entities/product.entity';
@@ -22,6 +24,7 @@ import { Offer } from './entities/offer.entity';
 function serializePublicRestaurant(
   profile: RestaurantProfile,
   isOpen: boolean,
+  activeOffersCount: number,
 ): PublicRestaurantResponse {
   return {
     rest_id: profile.rest_id.toString(),
@@ -34,6 +37,7 @@ function serializePublicRestaurant(
     opens_at: profile.opens_at as string,
     closes_at: profile.closes_at as string,
     is_open: isOpen,
+    active_offers_count: activeOffersCount,
   };
 }
 
@@ -97,23 +101,25 @@ function serializePublicOffer(o: Offer): PublicOfferResponse {
 @Controller('restaurants')
 @PublicRoute()
 export class PublicMenuController {
-  constructor(private readonly catalog: CatalogService) {}
+  constructor(
+    private readonly catalog: CatalogService,
+    private readonly restaurantsFeed: RestaurantsFeedService,
+  ) {}
 
   @Get()
   @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
-  async listRestaurants(@Query() query: ListCategoriesQuery) {
+  async listRestaurants(@Query() query: ListPublicRestaurantsQuery) {
     const pagination = resolvePagination(query);
-    const { items, total } = await this.catalog.listPublicRestaurants({
-      skip: pagination.skip,
-      take: pagination.take,
-    });
-    const nowSec = this.catalog.currentCairoSeconds();
+    const { items, total } =
+      await this.restaurantsFeed.listPublicRestaurantsFeed({
+        skip: pagination.skip,
+        take: pagination.take,
+        openOnly: query.open_only,
+      });
     return {
       success: true,
       message: 'Records returned.',
-      data: items.map((r) =>
-        serializePublicRestaurant(r, this.catalog.isOpen(r, nowSec)),
-      ),
+      data: items,
       meta: paginationMeta(total, pagination.page, pagination.per_page),
     };
   }
@@ -122,10 +128,15 @@ export class PublicMenuController {
   @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
   async getRestaurant(@Param('rest_id') restId: string) {
     const profile = await this.catalog.getPublicRestaurant(restId);
+    const activeOffersCount = await this.catalog.countActiveOffers(restId);
     return {
       success: true,
       message: 'Request completed.',
-      data: serializePublicRestaurant(profile, this.catalog.isOpen(profile)),
+      data: serializePublicRestaurant(
+        profile,
+        this.catalog.isOpen(profile),
+        activeOffersCount,
+      ),
     };
   }
 

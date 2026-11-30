@@ -180,7 +180,7 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/restaurants` | Browse active restaurants. |
+| GET | `/restaurants` | Browse active restaurants ranked by open status, menu availability, demand, reliability, loyalty, active offers, and freshness. |
 | GET | `/restaurants/{rest_id}` | Read public restaurant details and opening hours. |
 | GET | `/restaurants/{rest_id}/categories` | Read categories in display order. |
 | GET | `/restaurants/{rest_id}/products` | Browse products; optionally filter by category. |

@@ -48,6 +48,7 @@ interface RawRestaurantRow {
   opens_at: string;
   closes_at: string;
   is_open: boolean;
+  active_offers_count: number | string;
   matched_name: boolean;
   matched_desc: boolean;
   cat_matches: number;
@@ -720,6 +721,14 @@ export class CatalogSearchService {
         r.opens_at::text AS opens_at,
         r.closes_at::text AS closes_at,
         ${openExpr} AS is_open,
+        (
+          SELECT COUNT(*)::int
+          FROM offers o
+          WHERE o.rest_id = r.rest_id
+            AND o.is_active = true
+            AND o.starts_at <= $5
+            AND o.expires_at > $5
+        ) AS active_offers_count,
         a.matched_name,
         a.matched_desc,
         a.cat_matches,
@@ -782,6 +791,7 @@ export class CatalogSearchService {
           opens_at: row.opens_at,
           closes_at: row.closes_at,
           is_open: Boolean(row.is_open),
+          active_offers_count: Number(row.active_offers_count),
           matched_in: matchedIn,
           matching_items_count:
             Number(row.prod_matches) + Number(row.offer_matches),

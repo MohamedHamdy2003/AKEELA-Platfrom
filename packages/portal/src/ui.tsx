@@ -1390,6 +1390,12 @@ export function OrderFacts({
               <small className="order-item-unit">
                 سعر الوحدة: <bdi>{money(item.unit_price)}</bdi>
               </small>
+              {item.notes && (
+                <div className="order-item-note">
+                  <MessageSquareText size={12} aria-hidden="true" />
+                  <span>{item.notes}</span>
+                </div>
+              )}
               {item.addons.length > 0 && (
                 <div className="order-addons">
                   {item.addons.map((addon) => (

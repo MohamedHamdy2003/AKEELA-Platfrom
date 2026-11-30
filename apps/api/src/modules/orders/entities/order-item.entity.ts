@@ -43,6 +43,7 @@ export class OrderItem {
   @Column({ type: 'bigint', nullable: true }) prod_id!: string | null;
   @Column({ type: 'bigint', nullable: true }) offer_id!: string | null;
   @Column({ type: 'varchar', length: 150 }) item_name!: string;
+  @Column({ type: 'text', nullable: true }) notes!: string | null;
   @Column({ type: 'decimal', precision: 12, scale: 2 }) unit_price!: string;
   @Column({ type: 'integer' }) quantity!: number;
   @Column({

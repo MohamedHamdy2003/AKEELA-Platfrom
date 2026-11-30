@@ -11,6 +11,7 @@ export interface CartItemView {
   offer_id: string | null;
   item_name: string;
   item_image_url: string | null;
+  notes: string | null;
   quantity: number;
   unit_price: string;
   subtotal: string;

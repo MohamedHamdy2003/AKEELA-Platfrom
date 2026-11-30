@@ -24,6 +24,11 @@ export function amount(cents: bigint): string {
     );
   return formatMoneyCents(cents);
 }
+function normalizeItemNotes(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
 const EMPTY_CART_VIEW: CartView = {
   cart_id: null,
   rest_id: null,
@@ -145,6 +150,7 @@ export class CartService {
         offer_id: row.offer_id,
         item_name: sale.item?.name ?? '',
         item_image_url: sale.item?.image_url ?? null,
+        notes: row.notes ?? null,
         quantity: row.quantity,
         unit_price: price,
         subtotal: formatMoneyCents(subtotal),
@@ -258,6 +264,7 @@ export class CartService {
       const addons = input.addons ?? [];
       const prodId = input.prod_id ?? null;
       const offerId = input.offer_id ?? null;
+      const itemNotes = normalizeItemNotes(input.notes);
       let cart = await this.cart(userId, m);
       if (cart && cart.rest_id !== input.rest_id) {
         const remaining = await m
@@ -289,7 +296,10 @@ export class CartService {
         order: { cart_item_id: 'ASC' },
       });
       const sameItemCandidates = candidates.filter(
-        (row) => row.prod_id === prodId && row.offer_id === offerId,
+        (row) =>
+          row.prod_id === prodId &&
+          row.offer_id === offerId &&
+          (row.notes ?? null) === itemNotes,
       );
       const candidateAddons = sameItemCandidates.length
         ? await m.getRepository(CartItemAddon).findBy({
@@ -342,6 +352,7 @@ export class CartService {
             prod_id: prodId,
             offer_id: offerId,
             quantity: input.quantity,
+            notes: itemNotes,
           }),
         );
         await this.saveAddons(item, addons, m);
@@ -399,6 +410,8 @@ export class CartService {
         m,
       );
       if (input.quantity !== undefined) row.quantity = input.quantity;
+      if (input.notes !== undefined)
+        row.notes = normalizeItemNotes(input.notes);
       await m.getRepository(CartItem).save(row);
       await this.saveAddons(row, addons, m);
       await this.touch(cart, m);

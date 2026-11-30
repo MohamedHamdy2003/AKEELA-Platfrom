@@ -296,7 +296,7 @@ export class PatchMeDto {
   @ApiProperty({
     type: 'string',
     description:
-      'Customer avatar URL only. Other roles cannot edit this field. Null clears it.',
+      'Customer avatar URL only. To upload an image file from the device (automatically compressed to WebP and stored by the server), use PUT /api/v1/customer/avatar (multipart/form-data, field "file"). Other roles cannot edit this field. Send null to clear it.',
     nullable: true,
     format: 'uri',
     maxLength: 2048,

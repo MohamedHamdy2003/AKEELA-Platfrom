@@ -318,8 +318,16 @@ export const responseModels: Record<string, SchemaObject> = {
     ...timestamps,
   }),
   PublicRestaurant: object(
-    { ...restaurant, is_open: bool },
-    'Active, approved restaurant. is_open is computed from daily Cairo opening hours.',
+    {
+      ...restaurant,
+      is_open: bool,
+      active_offers_count: {
+        ...integer,
+        description:
+          'Automatically computed count of currently active in-window offers for this restaurant.',
+      },
+    },
+    'Active, approved restaurant. is_open is computed from daily Cairo opening hours; active_offers_count is computed automatically from currently active in-window offers.',
   ),
   PublicCategory: object({
     cat_id: id,
@@ -345,6 +353,10 @@ export const responseModels: Record<string, SchemaObject> = {
       offer_id: nullableId,
       item_name: text('Current item name.'),
       item_image_url: url,
+      notes: text(
+        'Optional per-item preparation note (e.g. "بدون بصل"), or null.',
+        true,
+      ),
       quantity: { ...integer, minimum: 1 },
       unit_price: money,
       subtotal: money,
@@ -388,6 +400,10 @@ export const responseModels: Record<string, SchemaObject> = {
       prod_id: nullableId,
       offer_id: nullableId,
       item_name: text('Item name snapshot.'),
+      notes: text(
+        'Optional per-item preparation note snapshot, or null.',
+        true,
+      ),
       unit_price: money,
       quantity: { ...integer, minimum: 1 },
       subtotal: money,

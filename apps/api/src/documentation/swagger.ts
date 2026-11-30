@@ -25,6 +25,7 @@ import {
 } from '../modules/catalog/catalog.dto';
 import { GlobalSearchQuery } from '../modules/catalog/search.dto';
 import { ListPublicOffersFeedQuery } from '../modules/catalog/offers-feed.dto';
+import { ListPublicRestaurantsQuery } from '../modules/catalog/restaurants-feed.dto';
 import { ListDriversQuery } from '../modules/delivery/delivery.dto';
 import {
   AdminAnalyticsQuery,
@@ -456,6 +457,7 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
       ListAddonsQuery,
       ListOffersQuery,
       ListPublicOffersFeedQuery,
+      ListPublicRestaurantsQuery,
       GlobalSearchQuery,
       ListDriversQuery,
       ListOrdersQuery,

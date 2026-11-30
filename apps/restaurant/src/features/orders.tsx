@@ -308,6 +308,12 @@ export function OrderDetails({
                         {money(item.subtotal)}
                       </bdi>
                     </div>
+                    {item.notes && (
+                      <div className="order-item-note">
+                        <MessageSquareText size={13} aria-hidden="true" />
+                        <span>{item.notes}</span>
+                      </div>
+                    )}
                     {item.addons.length > 0 && (
                       <div className="order-addons-list">
                         {item.addons.map((addon) => (

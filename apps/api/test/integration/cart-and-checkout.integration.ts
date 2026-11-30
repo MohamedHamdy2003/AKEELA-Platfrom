@@ -331,6 +331,118 @@ test('Features 11 and 12: cart and checkout with actual PostgreSQL', async (t) =
     },
   );
   await t.test(
+    'per-item notes stay separate when different, merge when equal, update/clear via PATCH, and snapshot onto order_items',
+    async () => {
+      // 1) Two items with different notes must stay separate cart lines
+      const first = await api()
+        .post('/api/v1/customer/cart/items')
+        .set('Authorization', auth())
+        .send({
+          rest_id: restId,
+          prod_id: prodId,
+          quantity: 1,
+          notes: '  بدون بصل  ',
+        })
+        .expect(201);
+      assert.equal(first.body.data.items.length, 1);
+      assert.equal(first.body.data.items[0].notes, 'بدون بصل');
+
+      const second = await api()
+        .post('/api/v1/customer/cart/items')
+        .set('Authorization', auth())
+        .send({
+          rest_id: restId,
+          prod_id: prodId,
+          quantity: 1,
+          notes: 'زيادة شطة',
+        })
+        .expect(201);
+      assert.equal(second.body.data.items.length, 2);
+
+      // 2) Adding again with matching trimmed note merges onto the first line
+      const merged = await api()
+        .post('/api/v1/customer/cart/items')
+        .set('Authorization', auth())
+        .send({
+          rest_id: restId,
+          prod_id: prodId,
+          quantity: 1,
+          notes: 'بدون بصل',
+        })
+        .expect(201);
+      assert.equal(merged.body.data.items.length, 2);
+      const noOnionLine = merged.body.data.items.find(
+        (i: { notes: string | null }) => i.notes === 'بدون بصل',
+      );
+      const spicyLine = merged.body.data.items.find(
+        (i: { notes: string | null }) => i.notes === 'زيادة شطة',
+      );
+      assert.equal(noOnionLine.quantity, 2);
+      assert.equal(spicyLine.quantity, 1);
+
+      // 3) PATCH updates note, omitting preserves note, null clears note
+      const updated = await api()
+        .patch(`/api/v1/customer/cart/items/${spicyLine.cart_item_id}`)
+        .set('Authorization', auth())
+        .send({ notes: 'شطة خفيفة' })
+        .expect(200);
+      const updatedSpicy = updated.body.data.items.find(
+        (i: { cart_item_id: string }) =>
+          i.cart_item_id === spicyLine.cart_item_id,
+      );
+      assert.equal(updatedSpicy.notes, 'شطة خفيفة');
+
+      const preserved = await api()
+        .patch(`/api/v1/customer/cart/items/${spicyLine.cart_item_id}`)
+        .set('Authorization', auth())
+        .send({ quantity: 2 })
+        .expect(200);
+      const preservedSpicy = preserved.body.data.items.find(
+        (i: { cart_item_id: string }) =>
+          i.cart_item_id === spicyLine.cart_item_id,
+      );
+      assert.equal(preservedSpicy.notes, 'شطة خفيفة');
+      assert.equal(preservedSpicy.quantity, 2);
+
+      const clearedNote = await api()
+        .patch(`/api/v1/customer/cart/items/${spicyLine.cart_item_id}`)
+        .set('Authorization', auth())
+        .send({ notes: null })
+        .expect(200);
+      const clearedSpicy = clearedNote.body.data.items.find(
+        (i: { cart_item_id: string }) =>
+          i.cart_item_id === spicyLine.cart_item_id,
+      );
+      assert.equal(clearedSpicy.notes, null);
+
+      // 4) Checkout snapshots both order-level notes and per-item notes
+      const placed = await api()
+        .post('/api/v1/customer/orders')
+        .set('Authorization', auth())
+        .send({
+          delivery_address: address,
+          notes: 'رن الجرس عند الوصول',
+        })
+        .expect(201);
+      assert.equal(placed.body.data.notes, 'رن الجرس عند الوصول');
+      assert.equal(placed.body.data.items.length, 2);
+      assert.equal(placed.body.data.items[0].notes, 'بدون بصل');
+      assert.equal(placed.body.data.items[1].notes, null);
+
+      // Clean up test order so later tests keep expected counts
+      await api()
+        .post(`/api/v1/customer/orders/${placed.body.data.order_id}/cancel`)
+        .set('Authorization', auth())
+        .expect(200);
+      await db.query('DELETE FROM order_items WHERE order_id=$1', [
+        placed.body.data.order_id,
+      ]);
+      await db.query('DELETE FROM orders WHERE order_id=$1', [
+        placed.body.data.order_id,
+      ]);
+    },
+  );
+  await t.test(
     'one product or offer, allowed addons, and inactive selections',
     async () => {
       await api()
