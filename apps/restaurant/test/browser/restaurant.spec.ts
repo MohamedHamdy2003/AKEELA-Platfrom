@@ -690,3 +690,85 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
   ).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('analytics navbar brand, compact open/closed bar, alerts+range toolbar, and profile open/closed toggle', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 840 });
+  const writes = await setup(page);
+  await login(page);
+
+  // 1. Restaurant name is centered in topbar, not above the analytics heading
+  const topbar = page.locator('header.topbar');
+  const brand = topbar.locator('.topbar-brand');
+  await expect(brand).toBeVisible();
+  await expect(brand).toContainText(profile.rest_title);
+  await expect(page.locator('.rst-hero-brand')).not.toContainText(
+    profile.rest_title,
+  );
+  const topbarBox = (await topbar.boundingBox())!;
+  const brandBox = (await brand.boundingBox())!;
+  expect(
+    Math.abs(
+      brandBox.x + brandBox.width / 2 - (topbarBox.x + topbarBox.width / 2),
+    ),
+  ).toBeLessThan(24);
+
+  // 2. Service bar sits inside .rst-hero (~half width), has no "إدارة المطعم", uses مفتوح / مغلق
+  const hero = page.locator('.rst-hero');
+  const band = hero.locator('.rst-service-band');
+  await expect(band).toBeVisible();
+  await expect(band.getByRole('button', { name: 'إدارة المطعم' })).toHaveCount(
+    0,
+  );
+  const heroBox = (await hero.boundingBox())!;
+  const bandBox = (await band.boundingBox())!;
+  expect(bandBox.width).toBeLessThanOrEqual(heroBox.width * 0.56);
+  const titleBox = (await page.locator('.rst-hero-brand').boundingBox())!;
+  expect(Math.abs(bandBox.y - titleBox.y)).toBeLessThan(40);
+
+  const analyticsToggle = band.getByRole('group', {
+    name: 'حالة استقبال الطلبات',
+  });
+  await expect(
+    analyticsToggle.getByRole('button', { name: 'مفتوح', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await analyticsToggle
+    .getByRole('button', { name: 'مغلق', exact: true })
+    .click();
+  await expect(
+    analyticsToggle.getByRole('button', { name: 'مغلق', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(band).toContainText('مغلق');
+
+  // 3. Date range filter is aligned horizontally with alerts row (.rst-toolbar)
+  const alerts = page.locator('.rst-toolbar .rst-alerts');
+  const rangeSeg = page.locator('.rst-toolbar .rst-seg');
+  await expect(alerts).toBeVisible();
+  await expect(rangeSeg).toBeVisible();
+  const alertsBox = (await alerts.boundingBox())!;
+  const rangeBox = (await rangeSeg.boundingBox())!;
+  expect(Math.abs(alertsBox.y - rangeBox.y)).toBeLessThan(36);
+
+  // 4. Profile page uses the exact same مفتوح / مغلق toggle
+  await brand.click();
+  await expect(
+    page.getByRole('heading', { name: 'ملف المطعم', exact: true }),
+  ).toBeVisible();
+  const profileToggle = page.getByRole('group', {
+    name: 'حالة استقبال الطلبات',
+  });
+  await expect(
+    profileToggle.getByRole('button', { name: 'مغلق', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await profileToggle
+    .getByRole('button', { name: 'مفتوح', exact: true })
+    .click();
+  await expect(
+    profileToggle.getByRole('button', { name: 'مفتوح', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+
+  expect(
+    writes.filter((w) => w.path === '/restaurant/profile').map((w) => w.body),
+  ).toEqual([{ is_active: false }, { is_active: true }]);
+});

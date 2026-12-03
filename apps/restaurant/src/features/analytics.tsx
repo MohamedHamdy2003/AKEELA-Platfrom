@@ -12,6 +12,7 @@ import {
   ShoppingBag,
   Sparkles,
   SquarePlus,
+  Store,
   Tag,
   TrendingDown,
   TrendingUp,
@@ -24,7 +25,7 @@ import type {
 import { api } from '../lib/api';
 import { money } from '../lib/format';
 import { useResource } from '../lib/use-resource';
-import { Activity, Failure, Notice } from '../components/ui';
+import { Failure, Notice, RestaurantStatusToggle } from '../components/ui';
 import {
   RestaurantPeakHoursChart,
   RestaurantStatusDonut,
@@ -112,13 +113,14 @@ export function RestaurantAnalyticsScreen({
   const [updatingService, setUpdatingService] = useState(false);
   const [serviceError, setServiceError] = useState<unknown>(null);
 
-  async function toggleService() {
+  async function setServiceActive(nextActive: boolean) {
+    if (updatingService || profile.is_active === nextActive) return;
     setUpdatingService(true);
     setServiceError(null);
     try {
       await api.request('/restaurant/profile', {
         method: 'PATCH',
-        body: { is_active: !profile.is_active },
+        body: { is_active: nextActive },
       });
     } catch (cause) {
       setServiceError(cause);
@@ -171,13 +173,9 @@ export function RestaurantAnalyticsScreen({
     >
       <section
         className="rst-hero"
-        aria-label="تحليلات المطعم واختيار الفترة الزمنية"
+        aria-label="تحليلات المطعم وحالة استقبال الطلبات"
       >
         <div className="rst-hero-brand">
-          <div className="rst-hero-eyebrow">
-            <span className="rst-hero-dot" aria-hidden="true" />
-            <span>{profile.rest_title}</span>
-          </div>
           <h1 className="rst-hero-title">تحليلات المطعم</h1>
           <p className="rst-hero-sub">
             مؤشرات المبيعات، جودة المطبخ، ولاء العملاء، وأداء أصناف المنيو
@@ -185,73 +183,39 @@ export function RestaurantAnalyticsScreen({
           </p>
         </div>
 
-        <div className="rst-controls">
-          <div
-            className="rst-seg"
-            role="group"
-            aria-label="الفترة الزمنية لتحليلات المطعم"
-          >
-            {RANGE_OPTIONS.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                className={range === option.key ? 'active' : ''}
-                aria-pressed={range === option.key}
-                onClick={() => setRange(option.key)}
-              >
-                {option.label}
-              </button>
-            ))}
+        <section
+          className={
+            'service-band rst-service-band' +
+            (profile.is_active ? '' : ' is-closed')
+          }
+          aria-label="حالة استقبال الطلبات"
+        >
+          <div className="rst-service-status">
+            {profile.is_active ? (
+              <CircleCheck size={22} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <Store size={22} strokeWidth={1.8} aria-hidden="true" />
+            )}
+            <strong>
+              {profile.is_active
+                ? 'مطعمك مفتوح لاستقبال الطلبات.'
+                : 'مطعمك مغلق عن استقبال الطلبات الجديدة.'}
+            </strong>
           </div>
-        </div>
-      </section>
-
-      <section className="service-band" aria-label="حالة استقبال الطلبات">
-        <div>
-          <CircleCheck size={28} strokeWidth={1.6} />
-          <strong>
-            {profile.is_active
-              ? 'مطعمك جاهز لاستقبال الطلبات.'
-              : 'استقبال المبيعات الجديدة متوقف.'}
-          </strong>
-        </div>
-        <div>
-          <button
-            className={'service-switch ' + (profile.is_active ? 'on' : '')}
-            role="switch"
-            aria-checked={profile.is_active}
-            aria-busy={updatingService}
-            aria-label="استقبال مبيعات جديدة"
-            disabled={updatingService}
-            onClick={toggleService}
-          >
-            <span />
-          </button>
-          <span>
-            الخدمة{' '}
-            <Activity
-              active={profile.is_active}
-              activeLabel="مفعّلة"
-              inactiveLabel="متوقفة"
-            />
-          </span>
-          <button className="text-button" onClick={() => navigate('profile')}>
-            إدارة المطعم
-          </button>
-        </div>
+          <RestaurantStatusToggle
+            isOpen={profile.is_active}
+            busy={updatingService}
+            onChange={(nextActive) => void setServiceActive(nextActive)}
+          />
+        </section>
       </section>
       <Notice error={serviceError} />
 
-      {Boolean(analytics.error) && (
-        <Failure error={analytics.error} retry={analytics.reload} />
-      )}
-
-      {!data && analytics.loading && <AnalyticsSkeleton />}
-
-      {data && kpis && alerts && menu && (
-        <>
-          <section className="rst-alerts" aria-label="تنبيهات المطبخ الحية">
-            {hasAlerts ? (
+      <div className="rst-toolbar">
+        <section className="rst-alerts" aria-label="تنبيهات المطبخ الحية">
+          {data &&
+            alerts &&
+            (hasAlerts ? (
               <>
                 {alerts.stale_pending_orders > 0 && (
                   <button
@@ -323,9 +287,38 @@ export function RestaurantAnalyticsScreen({
                   الآن.
                 </span>
               </div>
-            )}
-          </section>
+            ))}
+        </section>
 
+        <div className="rst-controls">
+          <div
+            className="rst-seg"
+            role="group"
+            aria-label="الفترة الزمنية لتحليلات المطعم"
+          >
+            {RANGE_OPTIONS.map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                className={range === option.key ? 'active' : ''}
+                aria-pressed={range === option.key}
+                onClick={() => setRange(option.key)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {Boolean(analytics.error) && (
+        <Failure error={analytics.error} retry={analytics.reload} />
+      )}
+
+      {!data && analytics.loading && <AnalyticsSkeleton />}
+
+      {data && kpis && alerts && menu && (
+        <>
           <section
             className="rst-kpi-grid"
             aria-label="المؤشرات التنفيذية للمطعم"

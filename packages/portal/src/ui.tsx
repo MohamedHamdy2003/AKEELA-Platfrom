@@ -1021,12 +1021,14 @@ export function AuthPage({
                   ? 'استعادة الحساب'
                   : 'كلمة مرور جديدة'}
           </h1>
-          <p>
-            {title} ·{' '}
-            {mode === 'login'
-              ? 'سجّل الدخول للوصول لمساحة العمل.'
-              : 'رمز التأكيد يُرسل إلى البريد الإلكتروني فقط.'}
-          </p>
+          {(mode !== 'login' || theme !== 'delivery') && (
+            <p>
+              {title} ·{' '}
+              {mode === 'login'
+                ? 'سجّل الدخول للوصول لمساحة العمل.'
+                : 'رمز التأكيد يُرسل إلى البريد الإلكتروني فقط.'}
+            </p>
+          )}
           {notice && <Notice>{notice}</Notice>}
           {!!error && <Failure error={error} />}
           <form onSubmit={(event) => void submit(event)}>

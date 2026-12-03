@@ -4,9 +4,6 @@
   padding-bottom: 24px;
   transition: opacity 180ms var(--ease-out);
 }
-.rst-analytics .service-band {
-  margin-bottom: 0;
-}
 .rst-analytics[data-refreshing='true'] {
   opacity: 0.72;
 }
@@ -15,27 +12,14 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 16px;
-}
-.rst-hero-eyebrow {
-  display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--brand-primary);
-}
-.rst-hero-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--brand-primary);
+  gap: 16px 24px;
 }
 .rst-hero-brand {
   display: grid;
   gap: 4px;
   min-width: 0;
+  flex: 1 1 320px;
 }
 .rst-hero-title {
   margin: 0;
@@ -47,11 +31,47 @@
   font-size: 14px;
   color: var(--brand-muted);
 }
+.rst-hero .rst-service-band {
+  margin-bottom: 0;
+  min-height: 0;
+  padding: 12px 18px;
+  gap: 16px;
+  flex: 0 1 48%;
+  max-width: 560px;
+  border-radius: 14px;
+  transition:
+    background-color 180ms var(--ease-out),
+    border-color 180ms var(--ease-out);
+}
+.rst-hero .rst-service-band.is-closed {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+.rst-hero .rst-service-band.is-closed > .rst-service-status > svg {
+  color: #475569;
+}
+.rst-hero .rst-service-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.rst-hero .rst-service-band strong {
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.rst-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px 16px;
+}
 .rst-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  justify-self: end;
 }
 
 .rst-seg {
@@ -133,7 +153,10 @@
 .rst-alerts {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .rst-alert-pill {
   display: inline-flex;
@@ -705,6 +728,10 @@ button.rst-kpi:hover {
 }
 
 @media (max-width: 1180px) {
+  .rst-hero .rst-service-band {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
   .rst-kpi-grid,
   .rst-sk-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -716,7 +743,20 @@ button.rst-kpi:hover {
   }
 }
 
+@media (max-width: 760px) {
+  .rst-toolbar {
+    grid-template-columns: 1fr;
+  }
+  .rst-controls {
+    justify-self: start;
+  }
+}
+
 @media (max-width: 640px) {
+  .rst-hero .rst-service-band {
+    width: 100%;
+    flex-wrap: wrap;
+  }
   .rst-kpi-grid,
   .rst-sk-grid {
     grid-template-columns: 1fr;
@@ -731,6 +771,7 @@ button.rst-kpi:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .rst-analytics,
+  .rst-hero .rst-service-band,
   .rst-kpi,
   .rst-alert-pill,
   .rst-donut-seg,

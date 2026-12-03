@@ -70,17 +70,28 @@ test('busy buttons keep size; genuine table loading has a skeleton; dialog exit 
   await expect(
     page.getByRole('heading', { name: 'تحليلات المطعم', exact: true }),
   ).toBeVisible();
-  const service = page.getByRole('switch');
-  const serviceWidth = (await service.boundingBox())!.width;
-  await service.click();
-  await expect(service).toHaveAttribute('aria-checked', 'false');
-  await expect(service.locator('span')).toHaveCSS(
-    'transform',
-    'matrix(1, 0, 0, 1, -30, 0)',
+  const serviceGroup = page.getByRole('group', {
+    name: 'حالة استقبال الطلبات',
+  });
+  const serviceWidth = (await serviceGroup.boundingBox())!.width;
+  const openBtn = serviceGroup.getByRole('button', {
+    name: 'مفتوح',
+    exact: true,
+  });
+  const closedBtn = serviceGroup.getByRole('button', {
+    name: 'مغلق',
+    exact: true,
+  });
+  await expect(openBtn).toHaveAttribute('aria-pressed', 'true');
+  await closedBtn.click();
+  await expect(closedBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(openBtn).toHaveAttribute('aria-pressed', 'false');
+  expect((await serviceGroup.boundingBox())!.width).toBeCloseTo(
+    serviceWidth,
+    1,
   );
-  expect((await service.boundingBox())!.width).toBe(serviceWidth);
-  await service.click();
-  await expect(service).toHaveAttribute('aria-checked', 'true');
+  await openBtn.click();
+  await expect(openBtn).toHaveAttribute('aria-pressed', 'true');
   await page
     .getByRole('navigation')
     .getByRole('button', { name: 'الطلبات', exact: true })
@@ -260,14 +271,15 @@ for (const viewport of [
     await setup(page);
     await login(page);
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await expect(page.getByRole('switch')).toHaveCSS(
-      'transition-duration',
-      '0s',
-    );
-    await expect(page.getByRole('switch').locator('span')).toHaveCSS(
-      'transition-duration',
-      '0s',
-    );
+    const statusGroup = page.getByRole('group', {
+      name: 'حالة استقبال الطلبات',
+    });
+    await expect(
+      statusGroup.getByRole('button', { name: 'مفتوح', exact: true }),
+    ).toHaveCSS('transition-duration', '0s');
+    await expect(
+      statusGroup.getByRole('button', { name: 'مغلق', exact: true }),
+    ).toHaveCSS('transition-duration', '0s');
     if (viewport.width === 390) {
       await page.getByRole('button', { name: 'فتح القائمة' }).click();
     }

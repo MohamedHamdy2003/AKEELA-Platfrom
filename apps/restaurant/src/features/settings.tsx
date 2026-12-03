@@ -10,6 +10,7 @@ import {
   Loading,
   Notice,
   PageHeading,
+  RestaurantStatusToggle,
   TextArea,
 } from '../components/ui';
 import { ImagePicker } from '../components/image-picker';
@@ -63,8 +64,8 @@ export function RestaurantProfile({
       });
       setSavedNotice(
         nextActive
-          ? 'تم تفعيل المطعم لاستقبال الطلبات الجديدة.'
-          : 'تم إيقاف استقبال الطلبات الجديدة. تظل الطلبات القائمة متاحة للمتابعة.',
+          ? 'تم فتح المطعم لاستقبال الطلبات الجديدة.'
+          : 'تم إغلاق استقبال الطلبات الجديدة. تظل الطلبات القائمة متاحة للمتابعة.',
       );
       resource.reload();
       onSaved();
@@ -82,38 +83,12 @@ export function RestaurantProfile({
         subtitle="هوية مطعمك، ومواعيد يومك."
         action={
           profile && (
-            <div className="profile-status-control">
-              <div
-                className="profile-status-seg"
-                role="group"
-                aria-label="حالة استقبال الطلبات"
-              >
-                <button
-                  type="button"
-                  aria-pressed={profile.is_active}
-                  disabled={!canManage || toggleBusy}
-                  onClick={() => void setServiceActive(true)}
-                >
-                  <span
-                    className="profile-status-dot is-on"
-                    aria-hidden="true"
-                  />
-                  مفعّل
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!profile.is_active}
-                  disabled={!canManage || toggleBusy}
-                  onClick={() => void setServiceActive(false)}
-                >
-                  <span
-                    className="profile-status-dot is-off"
-                    aria-hidden="true"
-                  />
-                  غير مفعّل
-                </button>
-              </div>
-            </div>
+            <RestaurantStatusToggle
+              isOpen={profile.is_active}
+              disabled={!canManage}
+              busy={toggleBusy}
+              onChange={(nextActive) => void setServiceActive(nextActive)}
+            />
           )
         }
       />

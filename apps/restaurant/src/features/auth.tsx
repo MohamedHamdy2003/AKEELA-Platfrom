@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, MapPin } from 'lucide-react';
+import { Eye, EyeOff, MailCheck, MapPin, Store } from 'lucide-react';
 import logo from '@akeela/brand/logo.png';
 import logoWebp from '@akeela/brand/logo.webp';
 import botanical from '@akeela/brand/botanical.png';
@@ -206,7 +206,14 @@ export function Auth({
     <main className="auth-layout">
       <section className="auth-main">
         <div
-          className={'auth-form ' + (mode === 'register' ? 'registration' : '')}
+          className={
+            'auth-form ' +
+            (mode === 'register'
+              ? 'registration'
+              : mode === 'login'
+                ? 'is-login'
+                : '')
+          }
         >
           <picture>
             <source srcSet={logoWebp} type="image/webp" />
@@ -220,13 +227,13 @@ export function Auth({
             />
           </picture>
           <h1>{titles[mode]}</h1>
-          <p className="auth-subtitle">
-            {mode === 'login'
-              ? 'سجّل دخولك لإدارة مطعمك.'
-              : mode === 'register'
+          {mode !== 'login' && (
+            <p className="auth-subtitle">
+              {mode === 'register'
                 ? 'بياناتك وبيانات مطعمك، لبداية جديدة.'
                 : 'خطوة بسيطة للحفاظ على أمان حسابك.'}
-          </p>
+            </p>
+          )}
           <Notice error={error}>
             {duplicateAccount
               ? 'البريد الإلكتروني أو رقم الهاتف مستخدم بالفعل. سجّل الدخول إذا كان لديك حساب، أو أكّد بريدك إذا لم تؤكده بعد. لإنشاء حساب جديد، استخدم بريدًا ورقم هاتف غير مسجّلين.'
@@ -474,28 +481,30 @@ export function Auth({
                 : 'إرسال رمز جديد'}
             </button>
           )}
-          <div className="auth-links">
+          <div className={'auth-links' + (mode === 'login' ? ' is-login' : '')}>
             {mode === 'login' ? (
               <>
-                <span>
-                  ليس لديك حساب؟{' '}
-                  <button
-                    className="text-button"
-                    onClick={() => changeMode('register')}
-                  >
-                    إنشاء حساب مطعم
-                  </button>
-                </span>
                 <button
-                  className="text-button muted-link"
+                  type="button"
+                  className="auth-action-btn is-register"
+                  onClick={() => changeMode('register')}
+                >
+                  <Store size={15} strokeWidth={1.8} aria-hidden="true" />
+                  إنشاء حساب مطعم
+                </button>
+                <button
+                  type="button"
+                  className="auth-action-btn"
                   onClick={() => changeMode('verify')}
                 >
+                  <MailCheck size={15} strokeWidth={1.8} aria-hidden="true" />
                   تأكيد البريد الإلكتروني
                 </button>
               </>
             ) : (
               <>
                 <button
+                  type="button"
                   className="text-button"
                   onClick={() => changeMode('login')}
                 >
@@ -503,6 +512,7 @@ export function Auth({
                 </button>
                 {duplicateAccount && (
                   <button
+                    type="button"
                     className="text-button"
                     onClick={() => changeMode('verify')}
                   >
