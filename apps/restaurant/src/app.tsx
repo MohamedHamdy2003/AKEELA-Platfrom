@@ -523,7 +523,9 @@ function Workspace() {
         className="workspace"
         inert={mobile}
       >
-        <header className="topbar">
+        <header
+          className={'topbar' + (profile?.rest_title ? ' has-brand' : '')}
+        >
           <div className="topbar-start">
             <button
               type="button"
@@ -545,6 +547,20 @@ function Workspace() {
             </button>
             <span>لوحة المطعم</span>
           </div>
+          {profile?.rest_title && (
+            <button
+              type="button"
+              className="topbar-brand"
+              aria-label={`ملف المطعم: ${profile.rest_title}`}
+              title={profile.rest_title}
+              onClick={() => navigate('profile')}
+            >
+              <span className="topbar-brand-dot" aria-hidden="true" />
+              <span className="topbar-brand-name">
+                <bdi>{profile.rest_title}</bdi>
+              </span>
+            </button>
+          )}
           <div className="topbar-meta">
             {manageable && (
               <span className={'rt-pill is-' + realtimeStatus}>

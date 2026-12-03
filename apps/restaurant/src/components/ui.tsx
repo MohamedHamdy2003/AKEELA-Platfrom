@@ -373,6 +373,47 @@ export function Activity({
     </span>
   );
 }
+export function RestaurantStatusToggle({
+  isOpen,
+  disabled,
+  busy,
+  onChange,
+}: {
+  isOpen: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+  onChange: (nextOpen: boolean) => void;
+}) {
+  return (
+    <div className="profile-status-control">
+      <div
+        className="profile-status-seg"
+        role="group"
+        aria-label="حالة استقبال الطلبات"
+        aria-busy={busy || undefined}
+      >
+        <button
+          type="button"
+          aria-pressed={isOpen}
+          disabled={disabled || busy}
+          onClick={() => onChange(true)}
+        >
+          <span className="profile-status-dot is-on" aria-hidden="true" />
+          مفتوح
+        </button>
+        <button
+          type="button"
+          aria-pressed={!isOpen}
+          disabled={disabled || busy}
+          onClick={() => onChange(false)}
+        >
+          <span className="profile-status-dot is-off" aria-hidden="true" />
+          مغلق
+        </button>
+      </div>
+    </div>
+  );
+}
 export function Picture({
   src,
   alt,
