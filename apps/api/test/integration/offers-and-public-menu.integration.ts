@@ -406,8 +406,8 @@ test('09-06: GET /restaurants/:rest_id/products/:prod_id — returns product wit
 });
 
 test('09-07: GET /restaurants/:rest_id/offers — only returns active offers within sale window', async () => {
-  // Create an offer that is currently active (started earlier today, expires in the future)
-  const startedToday = new Date(Date.now() - 5_000).toISOString();
+  // Use current timestamp so running right after Cairo midnight never falls into yesterday
+  const startedToday = new Date().toISOString();
   const future = new Date(Date.now() + 3600_000).toISOString();
   await api()
     .post('/api/v1/restaurant/offers')
