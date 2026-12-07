@@ -208,6 +208,9 @@ export function createRoleDocument(
   for (const [path, item] of Object.entries(source.paths)) {
     if (!belongsToRole(path, role)) continue;
     const scoped: PathItemObject = structuredClone(item);
+    if (role.slug !== 'customer' && path === '/api/v1/me') {
+      delete scoped.delete;
+    }
     for (const method of methods) {
       const operation = scoped[method] as OperationObject | undefined;
       if (!operation) continue;

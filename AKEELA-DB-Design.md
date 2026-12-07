@@ -70,6 +70,7 @@ erDiagram
 │ role                ENUM            NN           │
 │ is_active           BOOLEAN         DEFAULT TRUE │
 │ email_verified_at   TIMESTAMP       NULL         │
+│ deleted_at          TIMESTAMP       NULL         │
 │ created_at          TIMESTAMP       NN           │
 │ updated_at          TIMESTAMP       NN           │
 └──────────────────────────────────────────────────┘

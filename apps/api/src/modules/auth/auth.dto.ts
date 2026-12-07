@@ -342,3 +342,19 @@ export class ChangePasswordDto {
   })
   new_password!: string;
 }
+export class DeleteMeDto {
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Current account password to confirm permanent customer account deletion. Never log this value.',
+    minLength: 1,
+    maxLength: 128,
+    example: 'ExamplePassword2026',
+    required: true,
+  })
+  @IsString({ message: 'Enter your current password as text.' })
+  @Length(1, 128, {
+    message: 'Enter your current password (up to 128 characters).',
+  })
+  password!: string;
+}

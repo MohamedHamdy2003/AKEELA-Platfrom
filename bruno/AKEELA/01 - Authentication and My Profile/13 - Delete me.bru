@@ -1,0 +1,39 @@
+meta {
+  name: Delete me
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{base_url}}/me
+  body: json
+  auth: inherit
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "password": "{{password}}"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar('access_token', '');
+    bru.setVar('refresh_token', '');
+  }
+}
+
+tests {
+  test('Successful customer account deletion', function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().success).to.equal(true);
+  });
+}
+
+docs {
+  Customer only. Permanently deletes the signed-in customer account after confirming `password`. Fails with `409 ACTIVE_ORDER_EXISTS` if any order is `Pending`, `Accepted`, or `Picked_Up`. Hard-deletes accounts with zero orders, or wipes all PII and marks `deleted_at` when historical orders exist so email and phone are freed immediately.
+}

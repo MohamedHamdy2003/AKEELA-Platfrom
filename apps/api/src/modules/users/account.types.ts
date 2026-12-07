@@ -8,6 +8,7 @@ export interface Account {
   role: Role;
   is_active: boolean;
   email_verified_at: Date | null;
+  deleted_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }

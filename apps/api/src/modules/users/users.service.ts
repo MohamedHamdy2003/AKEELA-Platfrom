@@ -136,15 +136,21 @@ export class UsersService {
       Pick<
         Account,
         | 'full_name'
+        | 'email'
         | 'phone_number'
         | 'password_hash'
         | 'email_verified_at'
         | 'is_active'
+        | 'deleted_at'
       >
     >,
     manager: EntityManager,
   ): Promise<void> {
     await manager.getRepository(User).update({ user_id: id }, fields);
+  }
+
+  async deleteUser(id: string, manager: EntityManager): Promise<void> {
+    await manager.getRepository(User).delete({ user_id: id });
   }
 
   async byIds(
@@ -190,6 +196,7 @@ export class UsersService {
     const qb = this.dataSource
       .getRepository(User)
       .createQueryBuilder('u')
+      .where('u.deleted_at IS NULL')
       .select('COUNT(*)::int', 'total_users')
       .addSelect(
         "COUNT(*) FILTER (WHERE u.role = 'Customer')::int",
@@ -313,6 +320,13 @@ export class UsersService {
       const target = await this.byId(userId, manager, true);
       if (!target) {
         throw new ApiError(404, 'NOT_FOUND', 'Account not found.');
+      }
+      if (target.deleted_at) {
+        throw new ApiError(
+          409,
+          'CONFLICT',
+          'Deleted accounts cannot be modified or reactivated.',
+        );
       }
       if (target.role === 'Delivery_Company' && !is_active)
         throw new ApiError(

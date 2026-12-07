@@ -1,4 +1,5 @@
 import { AuthModule } from '../auth/auth.module';
+import { AuthService } from '../auth/auth.service';
 import { OrderEventsGateway } from './order-events.gateway';
 import { OrdersAutoDeliverService } from './orders-auto-deliver.service';
 import { AdminAnalyticsService } from './admin-analytics.service';
@@ -15,7 +16,7 @@ import { DeliveryModule } from '../delivery/delivery.module';
 import { RestaurantOrdersController } from './restaurant-orders.controller';
 import { AdminOrdersController } from './admin-orders.controller';
 import { DeliveryOrdersController } from './delivery-orders.controller';
-import { Module } from '@nestjs/common';
+import { Module, OnModuleInit } from '@nestjs/common';
 import { CartModule } from '../cart/cart.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersService } from './orders.service';
@@ -50,4 +51,15 @@ import { CustomerOrdersController } from './customer-orders.controller';
   ],
   exports: [OrdersService],
 })
-export class OrdersModule {}
+export class OrdersModule implements OnModuleInit {
+  constructor(
+    private readonly auth: AuthService,
+    private readonly orders: OrdersService,
+  ) {}
+
+  onModuleInit(): void {
+    this.auth.registerCustomerOrderSummary((customerId, manager) =>
+      this.orders.customerOrderSummary(customerId, manager),
+    );
+  }
+}

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { ValidationError } from 'class-validator';
 import { ApiError } from './common/http/api-error';
 import { ApiExceptionFilter } from './common/http/api-exception.filter';
+import { registerAccountDeletionPage } from './public-pages/account-deletion.page';
 import { HttpStatus, INestApplication, ValidationPipe } from '@nestjs/common';
 
 export function configureApplication(
@@ -31,6 +32,7 @@ export function configureApplication(
   const express = app.getHttpAdapter().getInstance();
   express.disable('x-powered-by');
   express.set('trust proxy', trustProxy ? 1 : false);
+  registerAccountDeletionPage(express);
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalPipes(
     {

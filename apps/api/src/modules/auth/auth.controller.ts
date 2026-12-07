@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -18,6 +19,7 @@ import { AuthService } from './auth.service';
 import { AuthRateLimitGuard } from './auth-rate-limit.guard';
 import {
   ChangePasswordDto,
+  DeleteMeDto,
   EmailDto,
   LoginDto,
   OtpDto,
@@ -125,5 +127,12 @@ export class MeController {
   ) {
     await this.auth.changePassword(actor, input);
     return reply(null, 'Password changed. Log in again.');
+  }
+  @Delete()
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(AuthRateLimitGuard)
+  async remove(@CurrentActor() actor: AuthActor, @Body() input: DeleteMeDto) {
+    await this.auth.deleteMe(actor, input);
+    return reply(null, 'Account deleted permanently.');
   }
 }

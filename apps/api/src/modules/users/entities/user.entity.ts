@@ -35,6 +35,8 @@ export class User implements Account {
   @Column({ type: 'boolean', default: true }) is_active!: boolean;
   @Column({ type: 'timestamptz', nullable: true })
   email_verified_at!: Date | null;
+  @Column({ type: 'timestamptz', nullable: true })
+  deleted_at!: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz' }) created_at!: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at!: Date;

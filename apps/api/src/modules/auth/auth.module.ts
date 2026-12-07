@@ -8,6 +8,8 @@ import { UsersService } from '../users/users.service';
 import { CustomersModule } from '../customers/customers.module';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { DeliveryModule } from '../delivery/delivery.module';
+import { CartModule } from '../cart/cart.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { AuthService } from './auth.service';
 import { AuthCryptoService } from './auth-crypto.service';
 import { AuthCleanupService } from './auth-cleanup.service';
@@ -26,6 +28,8 @@ import { AdminUsersAuthController } from './admin-users-auth.controller';
     CustomersModule,
     RestaurantsModule,
     DeliveryModule,
+    CartModule,
+    NotificationsModule,
     JwtModule.register({}),
   ],
   controllers: [AuthController, MeController, AdminUsersAuthController],

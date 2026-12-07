@@ -1,6 +1,6 @@
 # Feature 01 — Authentication and My Profile
 
-Implemented scope: the 12 routes in Feature 01 of the root API documents. Features 01–18 are implemented; see [STATUS.md](STATUS.md) for current scope.
+Implemented scope: the 13 routes in Feature 01 of the root API documents (including Customer self-deletion `DELETE /api/v1/me` and the public Google Play web deletion page `GET /account-deletion`). Features 01–18 are implemented; see [STATUS.md](STATUS.md) for current scope.
 
 ## Approved decisions
 
@@ -43,6 +43,8 @@ Owning modules expose services, and Auth orchestrates their calls with an explic
 If registration email delivery fails, the account stays saved and the 201 response asks the user to resend after cooldown. Forgot-password and resend return the same generic message for unknown/ineligible accounts. No code is returned in JSON. New OTPs replace the previous challenge and differ from the previous code.
 
 Logout revokes the current session immediately, including existing access JWTs. Refresh uses the remaining absolute session lifetime. Concurrent use of one refresh token has one winner; the other request receives 401. Password change also invalidates pending password-reset challenges.
+
+Customer self-deletion (`DELETE /api/v1/me`, plus public bilingual web form at `GET /account-deletion` for Google Play / App Store compliance) requires the current password, is rate-limited by `AuthRateLimitGuard`, rejects non-Customer roles (`403`) and accounts with active orders (`Pending`/`Accepted`/`Picked_Up`, `409 ACTIVE_ORDER_EXISTS`), immediately removes carts, saved addresses, FCM device tokens, managed avatar files, OTP challenges, and all auth sessions, and either hard-deletes zero-order customer records or irreversibly anonymizes PII (`deleted_at` stamped, email/phone freed for future registration, Admin reactivation blocked with `409`) when historical orders exist.
 
 Pending/Suspended restaurant owners with verified email and active accounts may log in and GET `/me`. PATCH `/me` is denied unless activation is Active, checked from PostgreSQL even for old sessions. Restaurant profile/dashboard routes are implemented; Pending/Suspended owners may read but cannot edit profiles.
 
