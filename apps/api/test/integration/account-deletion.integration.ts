@@ -219,7 +219,7 @@ test('DELETE /api/v1/me hard-deletes zero-order customer, clears related data, a
     .send({ rest_id: restId, prod_id: prodId, quantity: 1 })
     .expect(201);
   await api()
-    .post('/api/v1/me/device-tokens')
+    .put('/api/v1/me/device-tokens')
     .set('Authorization', `Bearer ${cust.accessToken}`)
     .send({
       fcm_token: `tok-${randomUUID()}-01234567890123456789`,
