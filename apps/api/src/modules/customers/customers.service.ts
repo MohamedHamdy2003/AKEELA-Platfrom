@@ -245,4 +245,15 @@ export class CustomersService {
       throw new ApiError(404, 'NOT_FOUND', 'Address not found.');
     }
   }
+
+  async deleteAllAddresses(
+    userId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(CustomerAddress).delete({ user_id: userId });
+  }
+
+  async deleteProfile(userId: string, manager: EntityManager): Promise<void> {
+    await manager.getRepository(CustomerProfile).delete({ user_id: userId });
+  }
 }

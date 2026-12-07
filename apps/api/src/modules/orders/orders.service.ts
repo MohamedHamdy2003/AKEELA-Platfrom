@@ -490,4 +490,25 @@ export class OrdersService {
       }
     }
   }
+
+  async customerOrderSummary(
+    customerId: string,
+    manager: EntityManager,
+  ): Promise<{ activeCount: number; totalCount: number }> {
+    const [row] = (await manager.query(
+      `SELECT
+        COUNT(*)::int AS total_count,
+        COUNT(*) FILTER (WHERE status IN ('Pending', 'Accepted', 'Picked_Up'))::int AS active_count
+       FROM orders
+       WHERE customer_id = $1`,
+      [customerId],
+    )) as Array<{
+      total_count: number | string;
+      active_count: number | string;
+    }>;
+    return {
+      totalCount: Number(row?.total_count ?? 0),
+      activeCount: Number(row?.active_count ?? 0),
+    };
+  }
 }

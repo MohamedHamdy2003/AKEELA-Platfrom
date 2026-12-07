@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { Environment } from '../../config/environment';
 import { ApiError } from '../../common/http/api-error';
@@ -11,6 +13,8 @@ import { Account } from '../users/account.types';
 import { CustomersService } from '../customers/customers.service';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { DeliveryService } from '../delivery/delivery.service';
+import { CartService } from '../cart/cart.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   AuthChallenge,
   ChallengePurpose,
@@ -20,25 +24,55 @@ import { AuthCryptoService } from './auth-crypto.service';
 import { OtpMailService } from './otp-mail.service';
 import {
   ChangePasswordDto,
+  DeleteMeDto,
   PatchMeDto,
   RegisterDto,
   RestaurantProfileDto,
   ResetPasswordDto,
 } from './auth.dto';
 
+export type CustomerOrderSummaryResolver = (
+  customerId: string,
+  manager: EntityManager,
+) => Promise<{ activeCount: number; totalCount: number }>;
+
+const MANAGED_AVATAR_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/i;
+
 @Injectable()
 export class AuthService {
+  private customerOrderSummaryResolver?: CustomerOrderSummaryResolver;
+
   constructor(
     private readonly db: DataSource,
     private readonly users: UsersService,
     private readonly customers: CustomersService,
     private readonly restaurants: RestaurantsService,
     private readonly delivery: DeliveryService,
+    private readonly cart: CartService,
+    private readonly notifications: NotificationsService,
     private readonly crypto: AuthCryptoService,
     private readonly mail: OtpMailService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService<Environment, true>,
   ) {}
+
+  registerCustomerOrderSummary(resolver: CustomerOrderSummaryResolver): void {
+    this.customerOrderSummaryResolver = resolver;
+  }
+
+  private extractManagedAvatarFilename(url: string | null): string | null {
+    if (!url) return null;
+    const marker = '/images/';
+    const index = url.lastIndexOf(marker);
+    if (index === -1) return null;
+    const candidate = basename(
+      url.slice(index + marker.length).split(/[?#]/)[0]!,
+    );
+    return MANAGED_AVATAR_PATTERN.test(candidate)
+      ? candidate.toLowerCase()
+      : null;
+  }
 
   private unauthorized(): never {
     throw new ApiError(
@@ -591,6 +625,131 @@ export class AuthService {
       return (await this.users.byId(current.user_id, manager))!;
     });
     return this.userData(account);
+  }
+
+  async deleteMe(actor: AuthActor, input: DeleteMeDto): Promise<void> {
+    if (actor.role !== 'Customer') {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Only customer accounts can be self-deleted. Contact platform administration for business account closure.',
+      );
+    }
+    // Verify current password outside the DB transaction so no pool connection
+    // or pessimistic row lock is held during scrypt verification.
+    const candidate = await this.users.byId(
+      actor.userId,
+      undefined,
+      false,
+      true,
+    );
+    if (!candidate) this.unauthorized();
+    if (candidate.role !== 'Customer') {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Only customer accounts can be self-deleted. Contact platform administration for business account closure.',
+      );
+    }
+    if (
+      !(await this.crypto.verifyPassword(
+        input.password,
+        candidate.password_hash,
+      ))
+    )
+      this.unauthorized();
+
+    const previousAvatarUrl = await this.db.transaction(async (manager) => {
+      const account = await this.users.byId(actor.userId, manager, true, true);
+      if (!account || account.password_hash !== candidate.password_hash)
+        this.unauthorized();
+      await this.assertLiveSession(actor, manager);
+      this.checkAccount(account);
+      if (account.role !== 'Customer') {
+        throw new ApiError(
+          403,
+          'FORBIDDEN',
+          'Only customer accounts can be self-deleted. Contact platform administration for business account closure.',
+        );
+      }
+
+      await this.customers.lockForCart(account.user_id, manager);
+      const summary = this.customerOrderSummaryResolver
+        ? await this.customerOrderSummaryResolver(account.user_id, manager)
+        : await this.fallbackCustomerOrderSummary(account.user_id, manager);
+      if (summary.activeCount > 0) {
+        throw new ApiError(
+          409,
+          'ACTIVE_ORDER_EXISTS',
+          'Complete or cancel your active orders before deleting your account.',
+        );
+      }
+
+      const profile = await this.customers.profile(account.user_id, manager);
+      const avatarUrl = profile?.cus_avatar_url ?? null;
+
+      await this.cart.clearInTransaction(account.user_id, manager);
+      await this.customers.deleteAllAddresses(account.user_id, manager);
+      await this.notifications.deleteAllForUser(account.user_id, manager);
+      await manager
+        .getRepository(AuthChallenge)
+        .delete({ user_id: account.user_id });
+      await manager
+        .getRepository(AuthSession)
+        .delete({ user_id: account.user_id });
+
+      if (summary.totalCount === 0) {
+        await this.customers.deleteProfile(account.user_id, manager);
+        await this.users.deleteUser(account.user_id, manager);
+      } else {
+        await this.customers.setAvatar(account.user_id, null, manager);
+        const suffix = randomBytes(6).toString('hex');
+        await this.users.update(
+          account.user_id,
+          {
+            full_name: 'Deleted Account',
+            email: `deleted-${account.user_id}-${suffix}@deleted.akeela.invalid`,
+            phone_number: `del-${account.user_id}`,
+            password_hash: '!deleted!',
+            is_active: false,
+            email_verified_at: null,
+            deleted_at: new Date(),
+          },
+          manager,
+        );
+      }
+
+      return avatarUrl;
+    });
+
+    const avatarFilename = this.extractManagedAvatarFilename(previousAvatarUrl);
+    if (avatarFilename) {
+      const storagePath = this.config.get('IMAGE_STORAGE_PATH', {
+        infer: true,
+      });
+      await unlink(join(storagePath, avatarFilename)).catch(() => undefined);
+    }
+  }
+
+  private async fallbackCustomerOrderSummary(
+    customerId: string,
+    manager: EntityManager,
+  ): Promise<{ activeCount: number; totalCount: number }> {
+    const [row] = (await manager.query(
+      `SELECT
+        COUNT(*)::int AS total_count,
+        COUNT(*) FILTER (WHERE status IN ('Pending', 'Accepted', 'Picked_Up'))::int AS active_count
+       FROM orders
+       WHERE customer_id = $1`,
+      [customerId],
+    )) as Array<{
+      total_count: number | string;
+      active_count: number | string;
+    }>;
+    return {
+      totalCount: Number(row?.total_count ?? 0),
+      activeCount: Number(row?.active_count ?? 0),
+    };
   }
 
   async createAccountByAdmin(input: {

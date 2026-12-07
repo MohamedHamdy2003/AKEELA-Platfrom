@@ -63,7 +63,7 @@ The server selector defaults to this API origin. Try it out sends REAL requests 
 `;
 
 const rules: Record<string, string> = {
-  '01': 'Public registration is only for Customer and Restaurant. Email verification does not log in; call login next. Restaurant owners start Pending and need Admin activation before management. Login requires an active, email-verified account. Registration can succeed even if email delivery fails; read the message and use resend after cooldown. Password change/reset revokes all sessions; log in again. PATCH /me avatar is Customer-only; email/role/activity cannot be changed here. Pending/Suspended restaurant owners may read their own account/profile/dashboard and use auth/security, but cannot edit account/profile or manage catalog/orders/images.',
+  '01': 'Public registration is only for Customer and Restaurant. Email verification does not log in; call login next. Restaurant owners start Pending and need Admin activation before management. Login requires an active, email-verified account. Registration can succeed even if email delivery fails; read the message and use resend after cooldown. Password change/reset revokes all sessions; log in again. PATCH /me avatar is Customer-only; email/role/activity cannot be changed here. DELETE /me permanently deletes a Customer account after confirming password (blocked with 409 ACTIVE_ORDER_EXISTS if any Pending/Accepted/Picked_Up order exists; hard-deletes zero-order accounts or anonymizes PII while preserving historical order records, revoking all sessions and releasing email/phone). Pending/Suspended restaurant owners may read their own account/profile/dashboard and use auth/security, but cannot edit account/profile or manage catalog/orders/images.',
   '02': 'Admin only. The single Admin is provisioned by CLI; POST /admin/users with role Admin returns 409. Delivery_Company creation requires one profile object. Disabling the Admin or a Delivery_Company account is blocked in this single-company version. Restaurant activation accepts Active or Suspended; Pending is assigned at registration.',
   '03': 'Customer only; address ownership is enforced. Maximum 2 saved addresses; a third returns 409 CONFLICT. Only one address is default. One-time checkout addresses do not count as saved addresses.',
   '04': 'Restaurant only. Reading profile/dashboard is allowed while Pending/Suspended; edits require activation Active. is_active=false pauses new orders and public sale, while existing orders can still be processed. Closing earlier than opening supports overnight hours. Hours use Africa/Cairo.',
@@ -255,9 +255,16 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
       'CONFLICT',
       'Order operation conflict. Codes: CONFLICT (invalid state), ORDER_CONFLICT (refresh order), DELIVERY_COMPANY_UNAVAILABLE (accept leaves Pending), DRIVER_REQUIRED (assign driver first), DRIVER_UNAVAILABLE (select active driver). Codes depend on the action.',
     ]);
+  if (doc.path === '/api/v1/me' && doc.method === 'delete')
+    definitions.push([
+      409,
+      'ACTIVE_ORDER_EXISTS',
+      'Customer still has an active order (Pending, Accepted, or Picked_Up). Complete or cancel it before deleting the account.',
+    ]);
   if (
     doc.path.startsWith('/api/v1/auth/') ||
     doc.path === '/api/v1/me/password' ||
+    (doc.path === '/api/v1/me' && doc.method === 'delete') ||
     doc.tag.startsWith('15')
   )
     definitions.push([
@@ -499,7 +506,7 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
       );
     operation.tags = [doc.tag];
     operation.summary = doc.summary;
-    operation.description = `${doc.summary}\n\n${isPublic(doc) ? 'Access: public; no Authorization header required.' : `Access: ${doc.path.startsWith('/api/v1/me') || doc.path.endsWith('/logout') ? 'any authenticated role' : doc.path.includes('/admin/') ? 'Admin' : doc.path.includes('/delivery-company/') ? 'Delivery_Company' : doc.path.includes('/restaurant/') ? 'Restaurant' : 'Customer'}. A valid Bearer JWT and active, verified account are required.`}\n\n${rules[doc.tag.slice(0, 2)]}`;
+    operation.description = `${doc.summary}\n\n${isPublic(doc) ? 'Access: public; no Authorization header required.' : `Access: ${doc.path === '/api/v1/me' && doc.method === 'delete' ? 'Customer' : doc.path.startsWith('/api/v1/me') || doc.path.endsWith('/logout') ? 'any authenticated role' : doc.path.includes('/admin/') ? 'Admin' : doc.path.includes('/delivery-company/') ? 'Delivery_Company' : doc.path.includes('/restaurant/') ? 'Restaurant' : 'Customer'}. A valid Bearer JWT and active, verified account are required.`}\n\n${rules[doc.tag.slice(0, 2)]}`;
     operation.security = isPublic(doc) ? [] : [{ 'access-token': [] }];
     operation.parameters = operation.parameters?.map((p) =>
       !('$ref' in p) && p.in === 'path'

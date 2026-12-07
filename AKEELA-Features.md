@@ -49,6 +49,7 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 | GET | `/me` | Return shared account data and the matching role profile. |
 | PATCH | `/me` | Update allowed profile fields, including full name, phone, and customer avatar. |
 | PATCH | `/me/password` | Check the current password, save the new password hash, and revoke all sessions. |
+| DELETE | `/me` | Permanently delete the signed-in Customer account after confirming the current password (blocks if active orders exist; hard-deletes accounts with no orders or anonymizes PII while preserving historical order snapshots). |
 
 ## 02. Admin — Accounts
 

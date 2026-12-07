@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { ApiError } from '../../common/http/api-error';
 import { AuthActor } from '../../common/http/current-actor.decorator';
 import { Semaphore } from '../../common/concurrency';
@@ -150,6 +150,13 @@ export class NotificationsService {
     if (!result.affected) {
       throw new ApiError(404, 'NOT_FOUND', 'Device token not found.');
     }
+  }
+
+  async deleteAllForUser(
+    userId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(DeviceToken).delete({ user_id: userId });
   }
 
   private async pruneDeadTokens(deadTokenIds: string[]): Promise<void> {

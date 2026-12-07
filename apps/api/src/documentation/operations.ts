@@ -161,6 +161,18 @@ export const operations: OperationDoc[] = [
     },
   },
   {
+    method: 'delete',
+    path: '/api/v1/me',
+    tag: '01. Authentication and My Profile',
+    summary:
+      'Permanently delete the signed-in Customer account after confirming the current password.',
+    status: 200,
+    model: 'Message',
+    bodyExample: {
+      password: 'ExamplePassword!2026',
+    },
+  },
+  {
     method: 'get',
     path: '/api/v1/admin/users',
     tag: '02. Admin — Accounts',
