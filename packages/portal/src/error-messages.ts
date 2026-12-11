@@ -23,6 +23,10 @@ const CODE_MESSAGES: Record<string, string> = {
   CART_RESTAURANT_CONFLICT: 'أفرغ السلة قبل الطلب من مطعم آخر.',
   EMPTY_CART: 'السلة فارغة حاليًا.',
   ACTIVE_ORDER_EXISTS: 'لا يمكن حذف الحساب لوجود طلب نشط قيد التنفيذ.',
+  SYSTEM_POLICY_PROTECTED:
+    'لا يمكن حذف أو إيقاف نشر السياسات الأساسية المطلوبة لمتاجر التطبيقات. يمكنك تعديل نصوصها وبنودها بحرية.',
+  POLICY_REQUIRES_SECTION:
+    'يجب أن تحتوي السياسة الأساسية على بند واحد على الأقل.',
   RESTAURANT_CLOSED: 'المطعم مغلق حاليًا خارج مواعيد العمل.',
   UNAVAILABLE: 'بعض العناصر أو الخدمات غير متاحة حاليًا.',
   DELIVERY_COMPANY_UNAVAILABLE:
@@ -76,6 +80,9 @@ function translateConflictMessage(raw: string): string {
   }
   if (lower.includes('deleted account')) {
     return 'لا يمكن تعديل أو إعادة تنشيط حساب محذوف.';
+  }
+  if (lower.includes('policy') && lower.includes('slug')) {
+    return 'توجد سياسة أخرى بنفس المعرّف البرمجي (Slug) بالفعل. اختر معرّفًا مختلفًا.';
   }
   if (
     lower.includes('order status') ||
@@ -147,6 +154,12 @@ const FIELD_LABELS: Record<string, string> = {
   driver_id: 'السائق',
   date_from: 'من تاريخ',
   date_to: 'إلى تاريخ',
+  slug: 'المعرّف البرمجي (Slug)',
+  category: 'التصنيف',
+  title: 'العنوان',
+  summary: 'الوصف المختصر',
+  content: 'نص البند',
+  sections: 'البنود',
 };
 
 export function translateFieldLabel(field: string): string {
@@ -209,6 +222,18 @@ export function translateFieldReason(field: string, reason: string): string {
   }
   if (clean === 'display_order') {
     return 'اختر ترتيب عرض صحيحًا.';
+  }
+  if (clean === 'slug') {
+    return 'استخدم حروفًا إنجليزية صغيرة وأرقامًا وشرطات فقط (مثل: loyalty-policy).';
+  }
+  if (clean === 'title') {
+    return 'أدخل عنوانًا واضحًا بطول مناسب.';
+  }
+  if (clean === 'summary') {
+    return 'أدخل وصفًا مختصرًا بين 5 و500 حرف.';
+  }
+  if (clean === 'content') {
+    return 'أدخل نص البند بوضوح (10 أحرف على الأقل).';
   }
   return 'راجع القيمة المدخلة في هذا الحقل.';
 }

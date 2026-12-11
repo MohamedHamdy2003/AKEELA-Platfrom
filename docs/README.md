@@ -78,4 +78,5 @@ The repository layout is `apps/restaurant`, `apps/admin`, `apps/delivery`, and `
 - [Realtime orders](REALTIME.md): Socket.IO connection, permissions, payload and REST recovery.
 - [Admin/Delivery design](PORTAL-DESIGN.md): identity, shared components and checks.
 
-- [Security maintenance](SECURITY.md): reviewed dependency exception and expiry.
+- [Store compliance (Google Play & App Store)](STORE-COMPLIANCE.md): live legal URLs, Google Play Data Safety answers, Apple App Privacy details, iOS permission strings, and mobile policies APIs.
+- [Security maintenance](SECURITY.md): runtime dependency audit and application-level protections.

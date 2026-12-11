@@ -384,3 +384,31 @@ export interface RestaurantReview {
     activation_status: 'Pending' | 'Active' | 'Suspended';
   };
 }
+export type PolicyCategory = 'legal' | 'operational';
+export interface PolicySection {
+  section_id: string;
+  policy_id: string;
+  title: string;
+  content: string;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface PolicySummary {
+  policy_id: string;
+  slug: string;
+  category: PolicyCategory;
+  title: string;
+  summary: string;
+  display_order: number;
+  version: number;
+  is_active: boolean;
+  is_system: boolean;
+  sections_count: number;
+  public_url: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface PolicyDetail extends PolicySummary {
+  sections: PolicySection[];
+}

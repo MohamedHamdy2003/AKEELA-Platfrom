@@ -11,15 +11,16 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 
 ## Screens and Features
 
-| Screen                          | Features                                                                                                                                     |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Login / Verify Email / Recovery | Access the CLI-created Admin, optional email verification, forgot/reset password.                                                            |
-| Home                            | Executive platform analytics (KPIs, trends, peak hours, top/high-rejection restaurants, top items, operational alerts) and quick navigation. |
-| Restaurant Review               | Filter Pending/Active/Suspended profiles; inspect owner/profile and activate/suspend/reactivate.                                             |
-| Users                           | Paginated role/activity filters, account/profile details and allowed account activity changes.                                               |
-| Create Delivery Company         | Create company login account and company profile together.                                                                                   |
-| Orders                          | Platform order monitoring, status/date filters, order details and eligible failure action.                                                   |
-| My Account                      | Read/edit own full name/phone, change password, logout.                                                                                      |
+| Screen                          | Features                                                                                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Login / Verify Email / Recovery | Access the CLI-created Admin, optional email verification, forgot/reset password.                                                             |
+| Home                            | Executive platform analytics (KPIs, trends, peak hours, top/high-rejection restaurants, top items, operational alerts) and quick navigation.  |
+| Restaurant Review               | Filter Pending/Active/Suspended profiles; inspect owner/profile and activate/suspend/reactivate.                                              |
+| Users                           | Paginated role/activity filters, account/profile details and allowed account activity changes.                                                |
+| Create Delivery Company         | Create company login account and company profile together.                                                                                    |
+| Orders                          | Platform order monitoring, status/date filters, order details and eligible failure action.                                                    |
+| Policies & Legal Rules          | Manage Privacy Policy, Terms & Conditions, Account Deletion, Cancellation/Refund, Delivery, Payment and custom policies/clauses + store URLs. |
+| My Account                      | Read/edit own full name/phone, change password, logout.                                                                                       |
 
 ## 01. Authentication and My Account
 
@@ -98,6 +99,21 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 - Admin never assigns a company/driver or reports pickup/delivery. Acceptance assigns the configured company automatically on the backend.
 - Date filters use Cairo days and inclusive `date_to`. No restaurant/company/driver/search query filter exists on this list; do not add unsupported request fields.
 - A concurrent delivery/state change can make Fail invalid. On 409 or an uncertain network result, refetch before another action; final statuses must stay immutable.
+
+## 05. Policies & Legal Rules
+
+| Method | API                                                 | Screen action                                                                                                |
+| ------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| GET    | `/admin/policies`                                   | List all policies (published and draft) with category/status filters and clause counts.                      |
+| GET    | `/admin/policies/{policy_id}`                       | Load full policy details and ordered clauses (`sections`).                                                   |
+| POST   | `/admin/policies`                                   | Create a new custom policy with optional initial clause.                                                     |
+| PATCH  | `/admin/policies/{policy_id}`                       | Edit title/summary/category, reorder policies, or toggle publish state on non-system policies.               |
+| DELETE | `/admin/policies/{policy_id}`                       | Delete non-system policies (store-required legal policies are protected with `409 SYSTEM_POLICY_PROTECTED`). |
+| POST   | `/admin/policies/{policy_id}/sections`              | Add a new ordered clause to any policy.                                                                      |
+| PATCH  | `/admin/policies/{policy_id}/sections/{section_id}` | Edit clause title/content or reorder clauses up/down.                                                        |
+| DELETE | `/admin/policies/{policy_id}/sections/{section_id}` | Delete a clause (store-required policies keep at least one clause).                                          |
+
+- Provides one-click copy and live preview links for Google Play and App Store compliance URLs (`/legal/privacy-policy`, `/legal/terms-and-conditions`, `/account-deletion`). See [STORE-COMPLIANCE.md](../STORE-COMPLIANCE.md).
 
 ## UI and Integration Rules
 

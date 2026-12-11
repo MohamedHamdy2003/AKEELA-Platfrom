@@ -34,6 +34,9 @@ const OrdersBoard = lazy(() =>
 const AccountScreen = lazy(() =>
   import('@akeela/portal/screens').then((m) => ({ default: m.AccountScreen })),
 );
+const Policies = lazy(() =>
+  import('./features/policies').then((m) => ({ default: m.Policies })),
+);
 const currentRoute = () => {
   if (typeof window === 'undefined') return 'home';
   if (window.location.hash.startsWith('#/')) {
@@ -223,6 +226,7 @@ function AdminWorkspace() {
               )}
             />
           )}
+          {route === 'policies' && <Policies />}
           {route === 'account' && (
             <AccountScreen
               api={api}

@@ -361,3 +361,27 @@ JWT goes in handshake auth.token; namespace /orders, transport websocket, path /
 | PUT | `/me/device-tokens` | Register or refresh an FCM device token for the signed-in account and session. |
 | DELETE | `/me/device-tokens/{token_id}` | Remove an owned registered FCM device token. |
 | POST | `/admin/notifications/send` | Send a custom or test FCM push notification to a target user or role. |
+
+## 19. Policies and Legal Documents
+
+**Rules**
+
+- Public policy routes (`GET /policies`, `GET /policies/{slug}`) require no authentication so mobile apps can display Privacy Policy, Terms & Conditions, Account Deletion Policy, Cancellation & Refund Policy, Delivery Policy, and Payment Policy before signup and in Settings.
+- Live public web pages are also served outside `/api/v1` at `/legal`, `/legal/{slug}`, `/privacy-policy`, and `/terms` (CSP-hardened, rate-limited, live-synced with PostgreSQL) for Google Play Console and Apple App Store Connect compliance.
+- Six Arabic default policies (`privacy-policy`, `terms-and-conditions`, `account-deletion-policy`, `cancellation-refund-policy`, `delivery-policy`, `payment-policy`) with structured clauses are seeded by migration `1795600000000-CreatePoliciesAndSections`.
+- Admin routes (`/admin/policies*`) require an active verified `Admin` account to list drafts and published policies, create custom policies, edit metadata/order/publish state, delete non-system policies, and add/edit/reorder/delete individual clauses (`policy_sections`).
+- Store-required system policies (`is_system = true`: `privacy-policy`, `terms-and-conditions`, `account-deletion-policy`) cannot be deactivated or deleted (`409 SYSTEM_POLICY_PROTECTED`) and must retain at least one clause (`409 POLICY_REQUIRES_SECTION`), while all of their clauses remain fully editable.
+- Every content mutation atomically increments `version`, updates `updated_at`, and invalidates the short public cache immediately.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/policies` | List published legal and operational policies (optional `category`, `include_sections`). |
+| GET | `/policies/{slug}` | Read one published policy by `slug` including all ordered clauses (`sections`). |
+| GET | `/admin/policies` | List all policies (published and drafts) for Admin management. |
+| GET | `/admin/policies/{policy_id}` | Read one policy with all ordered clauses for Admin editing. |
+| POST | `/admin/policies` | Create a new policy document with optional initial clauses. |
+| PATCH | `/admin/policies/{policy_id}` | Update policy metadata, display order, or publish status. |
+| DELETE | `/admin/policies/{policy_id}` | Delete a non-system policy and its clauses. |
+| POST | `/admin/policies/{policy_id}/sections` | Add a new ordered clause to a policy. |
+| PATCH | `/admin/policies/{policy_id}/sections/{section_id}` | Update or reorder an existing policy clause. |
+| DELETE | `/admin/policies/{policy_id}/sections/{section_id}` | Delete a clause from a policy. |

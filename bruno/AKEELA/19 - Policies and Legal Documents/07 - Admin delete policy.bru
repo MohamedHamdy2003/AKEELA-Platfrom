@@ -1,0 +1,15 @@
+meta {
+  name: Admin delete policy
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{base_url}}/admin/policies/{{policy_id}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(200); });
+}
