@@ -124,11 +124,16 @@ export class PoliciesService {
   private async assertActiveAdmin(
     actor: AuthActor,
     manager: EntityManager,
+    lock = true,
   ): Promise<void> {
     if (actor.role !== 'Admin') {
       throw new ApiError(403, 'FORBIDDEN', 'Admin access required.');
     }
-    const account = await this.users.byId(actor.userId, manager, 'share');
+    const account = await this.users.byId(
+      actor.userId,
+      manager,
+      lock ? 'share' : false,
+    );
     if (
       !account ||
       account.role !== 'Admin' ||
@@ -349,7 +354,7 @@ export class PoliciesService {
     actor: AuthActor,
     query: ListAdminPoliciesQuery = {},
   ): Promise<PolicySummaryView[]> {
-    await this.assertActiveAdmin(actor, this.db.manager);
+    await this.assertActiveAdmin(actor, this.db.manager, false);
     const qb = this.db.getRepository(Policy).createQueryBuilder('p');
     if (query.category) {
       qb.andWhere('p.category = :category', { category: query.category });
@@ -373,7 +378,7 @@ export class PoliciesService {
     actor: AuthActor,
     policyId: string,
   ): Promise<PolicyDetailView> {
-    await this.assertActiveAdmin(actor, this.db.manager);
+    await this.assertActiveAdmin(actor, this.db.manager, false);
     const policy = await this.db
       .getRepository(Policy)
       .findOneBy({ policy_id: policyId });
