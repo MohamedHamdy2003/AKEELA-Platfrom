@@ -425,7 +425,7 @@ export function OrdersBoard({
                           </td>
                         ) : (
                           <td>
-                            <bdi>#{order.rest_id}</bdi>
+                            مطعم <bdi>#{order.rest_id}</bdi>
                           </td>
                         )}
                         <td>
