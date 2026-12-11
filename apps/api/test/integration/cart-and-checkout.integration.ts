@@ -793,15 +793,16 @@ test('Features 11 and 12: cart and checkout with actual PostgreSQL', async (t) =
       const fkConstraints = (await db.query(
         `SELECT conname, confdeltype, confdelsetcols::int[] AS set_cols
          FROM pg_constraint
-         WHERE conname IN ('fk_products_restaurant', 'fk_order_items_prod', 'fk_order_item_addons_addon')`,
+         WHERE conname IN ('fk_products_restaurant', 'fk_order_items_product', 'fk_order_item_addons_product', 'fk_order_item_addons_addon')`,
       )) as Array<{
         conname: string;
         confdeltype: string;
         set_cols: number[] | null;
       }>;
-      assert.equal(fkConstraints.length, 3);
+      assert.equal(fkConstraints.length, 4);
       for (const name of [
-        'fk_order_items_prod',
+        'fk_order_items_product',
+        'fk_order_item_addons_product',
         'fk_order_item_addons_addon',
       ]) {
         const fk = fkConstraints.find((row) => row.conname === name);

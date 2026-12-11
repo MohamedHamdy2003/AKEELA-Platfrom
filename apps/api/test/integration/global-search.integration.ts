@@ -294,7 +294,7 @@ test('global search indexes and PostgreSQL normalize_search_text function are in
   const indexes = (await db.query(
     `SELECT indexname FROM pg_indexes WHERE indexname LIKE 'ix_search_%'`,
   )) as Array<{ indexname: string }>;
-  assert.equal(indexes.length, 7);
+  assert.equal(indexes.length, 9);
 });
 
 test('GET /api/v1/search matches restaurants, products, offers, and categories with Arabic normalization and visibility filtering', async () => {
