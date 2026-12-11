@@ -81,7 +81,8 @@ fi
 base="$("${compose[@]}" exec -T api node -p 'process.env.PUBLIC_BASE_URL')"
 [[ "$base" =~ ^https://[a-zA-Z0-9.-]+$ ]] || { echo 'Invalid PUBLIC_BASE_URL.' >&2; exit 1; }
 curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "$base/api/v1/health/ready" -o /dev/null
-curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "$base/account-deletion" | grep -q 'delete-form'
+deletion_page="$(curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "$base/account-deletion")"
+grep -q 'delete-form' <<<"$deletion_page"
 while IFS= read -r frontend_domain; do
  [[ "$frontend_domain" =~ ^[a-zA-Z0-9.-]+$ ]] || exit 1
  curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "https://$frontend_domain/" -o /dev/null
