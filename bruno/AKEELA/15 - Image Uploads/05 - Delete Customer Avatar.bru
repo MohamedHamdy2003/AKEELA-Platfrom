@@ -1,0 +1,22 @@
+meta {
+  name: Delete Customer Avatar
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{base_url}}/customer/avatar
+  body: none
+  auth: inherit
+}
+
+tests {
+  test('Successful avatar deletion', function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().success).to.equal(true);
+  });
+}
+
+docs {
+  Customer only. Clears `cus_avatar_url` to `null` and immediately removes the previous managed image file if no other record references it.
+}

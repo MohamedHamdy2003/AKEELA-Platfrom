@@ -8,6 +8,7 @@ export const responseExamples: Record<string, unknown> = {
     role: 'Customer',
     is_active: true,
     email_verified_at: '2026-11-12T12:00:00.000+02:00',
+    deleted_at: null,
     profile: {
       user_id: '1',
       profile_role: 'Customer',
@@ -26,6 +27,7 @@ export const responseExamples: Record<string, unknown> = {
     role: 'Customer',
     is_active: true,
     email_verified_at: null,
+    deleted_at: null,
     profile: {
       user_id: '1',
       profile_role: 'Customer',
@@ -52,6 +54,7 @@ export const responseExamples: Record<string, unknown> = {
       role: 'Customer',
       is_active: true,
       email_verified_at: '2026-11-12T12:00:00.000+02:00',
+      deleted_at: null,
       profile: {
         user_id: '1',
         profile_role: 'Customer',
@@ -197,7 +200,7 @@ export const responseExamples: Record<string, unknown> = {
   PublicCategory: {
     cat_id: '100',
     cat_title: 'Sandwiches',
-    display_order: 0,
+    display_order: 1,
   },
   PublicProduct: {
     prod_id: '200',
@@ -599,6 +602,7 @@ export const responseExamples: Record<string, unknown> = {
     generated_at: '2026-11-19T12:00:00.000+02:00',
     kpis: {
       food_revenue: '11010.00',
+      delivery_fees_total: '1440.00',
       gross_gmv: '12450.00',
       addons_revenue: '1280.00',
       avg_order_value: '229.38',
@@ -645,6 +649,8 @@ export const responseExamples: Record<string, unknown> = {
         orders: 6,
         delivered: 5,
         food_revenue: '1140.00',
+        delivery_fees: '150.00',
+        gross_gmv: '1290.00',
       },
     ],
     peak_hours: [
@@ -717,6 +723,7 @@ export const responseExamples: Record<string, unknown> = {
     role: 'Restaurant',
     is_active: true,
     email_verified_at: null,
+    deleted_at: null,
     profile: {
       rest_id: '10',
       rest_title: 'AKEELA Kitchen',
@@ -803,8 +810,8 @@ export const responseExamples: Record<string, unknown> = {
     initial_price: '360.00',
     real_price: '270.00',
     offer_image_url: 'https://example.com/offer.jpg',
-    starts_at: '2026-11-12T00:00:00.000Z',
-    expires_at: '2026-12-01T21:59:59.000Z',
+    starts_at: '2026-11-12T02:00:00.000+02:00',
+    expires_at: '2026-12-01T23:59:59.000+02:00',
     rest_title: 'شاورما الشام',
     rest_image_url_mobile: 'https://example.com/restaurant.jpg',
     is_open: true,
@@ -862,8 +869,8 @@ export const responseExamples: Record<string, unknown> = {
         initial_price: '360.00',
         real_price: '299.00',
         offer_image_url: 'https://example.com/offer.jpg',
-        starts_at: '2026-11-12T00:00:00.000Z',
-        expires_at: '2026-12-01T21:59:59.000Z',
+        starts_at: '2026-11-12T02:00:00.000+02:00',
+        expires_at: '2026-12-01T23:59:59.000+02:00',
         rest_title: 'شاورما الشام',
         rest_image_url_mobile: 'https://example.com/restaurant.jpg',
         is_open: true,

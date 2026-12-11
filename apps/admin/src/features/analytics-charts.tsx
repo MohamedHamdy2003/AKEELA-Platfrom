@@ -53,7 +53,15 @@ export function formatHourAr(hour: number): string {
   return `${h12} ${hour < 12 ? 'ص' : 'م'}`;
 }
 
-export function TrendChart({ series }: { series: AdminAnalyticsDailyPoint[] }) {
+export function TrendChart({
+  series,
+  metricTitle = 'إجمالي المبيعات المُسلّمة يومياً (EGP)',
+  metricTooltipLabel = 'المبيعات',
+}: {
+  series: AdminAnalyticsDailyPoint[];
+  metricTitle?: string;
+  metricTooltipLabel?: string;
+}) {
   const [metric, setMetric] = useState<'gmv' | 'orders'>('gmv');
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
@@ -132,9 +140,7 @@ export function TrendChart({ series }: { series: AdminAnalyticsDailyPoint[] }) {
         <div>
           <h2>منحنى الأداء اليومي</h2>
           <p className="adm-card-sub">
-            {metric === 'gmv'
-              ? 'إجمالي المبيعات المُسلّمة يومياً (EGP)'
-              : 'إجمالي الطلبات المستلمة يومياً'}
+            {metric === 'gmv' ? metricTitle : 'إجمالي الطلبات المستلمة يومياً'}
           </p>
         </div>
         <div
@@ -174,7 +180,7 @@ export function TrendChart({ series }: { series: AdminAnalyticsDailyPoint[] }) {
             <div className="adm-tooltip" role="status">
               <strong>{shortCairoDate(hovered.point.date)}</strong>
               <span className="numeric">
-                المبيعات: <bdi>{money(hovered.point.gmv)}</bdi>
+                {metricTooltipLabel}: <bdi>{money(hovered.point.gmv)}</bdi>
               </span>
               <span className="numeric">
                 الطلبات: {hovered.point.orders} ({hovered.point.delivered} مُسلّم)
@@ -184,7 +190,7 @@ export function TrendChart({ series }: { series: AdminAnalyticsDailyPoint[] }) {
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="adm-svg"
-            role="img"
+            role="group"
             aria-label={
               metric === 'gmv'
                 ? 'رسم بياني للمبيعات اليومية'
@@ -227,7 +233,19 @@ export function TrendChart({ series }: { series: AdminAnalyticsDailyPoint[] }) {
                 height={Math.max(4, padTop + plotH - points[0]!.y)}
                 rx={8}
                 fill="#008657"
+                tabIndex={0}
+                role="button"
+                aria-label={`${shortCairoDate(points[0]!.point.date)}: ${points[0]!.point.orders} طلب`}
                 onMouseEnter={() => setActiveIndex(0)}
+                onFocus={() => setActiveIndex(0)}
+                onBlur={() => setActiveIndex(null)}
+                onClick={() => setActiveIndex((cur) => (cur === 0 ? null : 0))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setActiveIndex((cur) => (cur === 0 ? null : 0));
+                  }
+                }}
               />
             ) : (
               <>
@@ -279,6 +297,14 @@ export function TrendChart({ series }: { series: AdminAnalyticsDailyPoint[] }) {
                         cur === pt.index ? null : pt.index,
                       )
                     }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setActiveIndex((cur) =>
+                          cur === pt.index ? null : pt.index,
+                        );
+                      }
+                    }}
                   />
                   {(isActive || points.length <= 14) && (
                     <circle
@@ -367,7 +393,7 @@ export function StatusDonutChart({
           <svg
             viewBox="0 0 160 160"
             className="adm-donut-svg"
-            role="img"
+            role="group"
             aria-label="توزيع حالات الطلبات"
           >
             <circle
@@ -524,7 +550,7 @@ export function PeakHoursChart({
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="adm-svg"
-          role="img"
+          role="group"
           aria-label="رسم بياني لأوقات ذروة الطلبات على مدار 24 ساعة"
         >
           <line
@@ -568,6 +594,14 @@ export function PeakHoursChart({
                     cur === point.hour ? null : point.hour,
                   )
                 }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setHoveredHour((cur) =>
+                      cur === point.hour ? null : point.hour,
+                    );
+                  }
+                }}
                 className="adm-hit"
               >
                 <rect

@@ -10,22 +10,17 @@ import {
 } from 'typeorm';
 
 @Entity('offers')
-@Index('ix_offers_rest_active_window', [
-  'rest_id',
-  'is_active',
-  'starts_at',
-  'expires_at',
-])
+@Index('ix_offers_rest_active_window', ['rest_id', 'expires_at', 'starts_at'], {
+  where: 'is_active = true',
+})
 @Index(
   'ix_offers_public_active_window',
-  ['starts_at', 'expires_at', 'rest_id'],
+  ['expires_at', 'starts_at', 'rest_id'],
   {
     where: 'is_active = true',
   },
 )
-@Index('ix_offers_active_expires', ['expires_at'], {
-  where: 'is_active = true',
-})
+@Index('ix_offers_rest_starts_id', ['rest_id', 'starts_at', 'offer_id'])
 @Index('uq_offers_rest_offer', ['rest_id', 'offer_id'], { unique: true })
 @ForeignKey('restaurant_profiles', ['rest_id'], ['rest_id'], {
   name: 'fk_offers_restaurant',

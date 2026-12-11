@@ -257,18 +257,17 @@ test('Feature 01 — PostgreSQL, actual HTTP APIs, and local SMTP', async (t) =>
         .set('Authorization', bearer(access))
         .send({
           full_name: 'Ahmed Updated',
-          cus_avatar_url: 'https://example.com/images/avatar.png',
         });
       assert.equal(updated.status, 200);
-      assert.equal(
-        updated.body.data.profile.cus_avatar_url,
-        'https://example.com/images/avatar.png',
-      );
-      const clear = await api()
+      assert.equal(updated.body.data.full_name, 'Ahmed Updated');
+      // Customer avatars are managed exclusively via PUT/DELETE /customer/avatar, not PATCH /me.
+      const avatarRejected = await api()
         .patch('/api/v1/me')
         .set('Authorization', bearer(access))
-        .send({ cus_avatar_url: null });
-      assert.equal(clear.status, 200);
+        .send({
+          cus_avatar_url: 'https://example.com/images/avatar.png',
+        });
+      assert.equal(avatarRejected.status, 422);
       const bypass = await api()
         .patch('/api/v1/me')
         .set('Authorization', bearer(access))
@@ -339,6 +338,7 @@ test('Feature 01 — PostgreSQL, actual HTTP APIs, and local SMTP', async (t) =>
           new_password: 'Changed8',
         });
       assert.equal(bad.status, 401);
+      assert.equal(bad.body.error.code, 'INVALID_CURRENT_PASSWORD');
       const changed = await api()
         .patch('/api/v1/me/password')
         .set('Authorization', bearer(a.access_token))

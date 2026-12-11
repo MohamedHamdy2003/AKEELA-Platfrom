@@ -33,7 +33,9 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 - Store only protected OTP hashes and refresh-token hashes. Do not put codes in logs or API responses.
 - Forgot-password sends a password-reset OTP to the account email. Reset-password requires `email`, `otp`, and `new_password`; verify and consume the OTP in the same transaction as the password update.
 - Forgot-password and resend endpoints return a general response whether the email exists or not.
-- Profile updates cannot change role, account activity, restaurant activation status, email, or verification fields. Email changes need a separate verified flow later. Phone updates require uniqueness, not OTP.
+- Profile updates (`PATCH /me`) update only `full_name` and `phone` and cannot change role, account activity, restaurant activation status, email, or verification fields. Email changes need a separate verified flow later. Phone updates require uniqueness, not OTP. Customer avatars are managed via `PUT /customer/avatar` and `DELETE /customer/avatar`.
+- `PATCH /me/password` returns `401 INVALID_CURRENT_PASSWORD` when `current_password` is incorrect (leaving the active session intact).
+- Customer account deletion is available both authenticated (`DELETE /me`) and via public credentials (`POST /auth/delete-account`, used by `/account-deletion` and supporting unverified accounts without creating a session). Both block with `409 ACTIVE_ORDER_EXISTS` if any order is `Pending`, `Accepted`, or `Picked_Up`.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -47,9 +49,10 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 | POST | `/auth/forgot-password` | Request a password-reset OTP by email. |
 | POST | `/auth/reset-password` | Check email and reset OTP, save the new password hash, consume the code, and revoke all sessions. |
 | GET | `/me` | Return shared account data and the matching role profile. |
-| PATCH | `/me` | Update allowed profile fields, including full name, phone, and customer avatar. |
+| PATCH | `/me` | Update allowed account fields (`full_name` and `phone`). |
 | PATCH | `/me/password` | Check the current password, save the new password hash, and revoke all sessions. |
 | DELETE | `/me` | Permanently delete the signed-in Customer account after confirming the current password (blocks if active orders exist; hard-deletes accounts with no orders or anonymizes PII while preserving historical order snapshots). |
+| POST | `/auth/delete-account` | Permanently delete a Customer account using `email` and `password` credentials without a login token (supports unverified Customer accounts; backs `/account-deletion`). |
 
 ## 02. Admin — Accounts
 
@@ -301,17 +304,18 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 
 **Rules**
 
-- Customer uploads an avatar; an Active restaurant owner uploads restaurant/product/offer images. Check resource ownership. Pending/Suspended owners cannot upload.
+- Customer uploads or deletes an avatar; an Active restaurant owner uploads restaurant/product/offer images. Check resource ownership. Pending/Suspended owners cannot upload.
 - One multipart file field named `file`; JPEG/PNG/WebP up to 5MB. Validate bytes, reject animation, re-encode to WebP and remove metadata. Technical encoding/rate limits: `docs/IMAGES.md`.
-- Save files in persistent image storage and update the existing image URL field. Return an absolute public URL. No new image table.
+- Save files in persistent image storage and update the existing image URL field. Return an absolute public URL. Replaced or deleted managed images are unlinked immediately when unreferenced. No new image table.
 - Public files use `/images/<filename>` outside the API prefix. Unreferenced `.webp` files older than 24 hours are cleaned up automatically.
 
 | Method | Route | Purpose |
 |---|---|---|
-| PUT | `/customer/avatar` | Upload the signed-in Customer avatar. |
+| PUT | `/customer/avatar` | Upload or replace the signed-in Customer avatar. |
 | PUT | `/restaurant/profile/image` | Upload the owner's restaurant mobile image. |
 | PUT | `/restaurant/products/{prod_id}/image` | Upload an owned product image. |
 | PUT | `/restaurant/offers/{offer_id}/image` | Upload an owned offer image. |
+| DELETE | `/customer/avatar` | Remove the signed-in Customer avatar and clear `cus_avatar_url` to `null`. |
 
 ## 16. Health Checks
 

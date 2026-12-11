@@ -176,7 +176,7 @@ export class RestaurantProfileDto {
   @ApiProperty({
     type: 'string',
     description:
-      'Closing time in Africa/Cairo, 24-hour HH:mm:ss. Closing earlier than opening means overnight service.',
+      'Closing time in Africa/Cairo, 24-hour HH:mm:ss. Must differ from opens_at; closing earlier than opening means overnight service.',
     example: '02:00:00',
     required: true,
   })
@@ -293,22 +293,6 @@ export class PatchMeDto {
       'Enter a phone number starting with + and the country code, followed by digits only (8–15 digits in total).',
   })
   phone?: string;
-  @ApiProperty({
-    type: 'string',
-    description:
-      'Customer avatar URL only. To upload an image file from the device (automatically compressed to WebP and stored by the server), use PUT /api/v1/customer/avatar (multipart/form-data, field "file"). Other roles cannot edit this field. Send null to clear it.',
-    nullable: true,
-    format: 'uri',
-    maxLength: 2048,
-    required: false,
-  })
-  @IsOptional()
-  @IsUrl(
-    { protocols: ['http', 'https'], require_protocol: true },
-    { message: 'Enter an image link starting with http:// or https://.' },
-  )
-  @MaxLength(2048, { message: 'Image link must be 2,048 characters or fewer.' })
-  cus_avatar_url?: string | null;
 }
 export class ChangePasswordDto {
   @ApiProperty({
@@ -343,6 +327,22 @@ export class ChangePasswordDto {
   new_password!: string;
 }
 export class DeleteMeDto {
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Current account password to confirm permanent customer account deletion. Never log this value.',
+    minLength: 1,
+    maxLength: 128,
+    example: 'ExamplePassword2026',
+    required: true,
+  })
+  @IsString({ message: 'Enter your current password as text.' })
+  @Length(1, 128, {
+    message: 'Enter your current password (up to 128 characters).',
+  })
+  password!: string;
+}
+export class DeleteAccountDto extends EmailDto {
   @ApiProperty({
     type: 'string',
     description:

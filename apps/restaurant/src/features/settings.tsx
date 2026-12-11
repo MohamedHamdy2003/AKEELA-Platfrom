@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { translateFieldReason } from '@akeela/portal/error-messages';
 import { api, ApiError } from '../lib/api';
 import type { Profile, User } from '../lib/models';
 import { useResource } from '../lib/use-resource';
@@ -166,7 +167,11 @@ function ProfileForm({
   ]);
 
   const err = (name: string) =>
-    error instanceof ApiError ? error.fields[name]?.join(' ') : undefined;
+    error instanceof ApiError
+      ? error.fields[name]
+          ?.map((reason) => translateFieldReason(name, reason))
+          .join(' ')
+      : undefined;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -371,11 +376,15 @@ export function Account({
 
   const profileFieldError = (name: string) =>
     profileError instanceof ApiError
-      ? profileError.fields[name]?.join(' ')
+      ? profileError.fields[name]
+          ?.map((reason) => translateFieldReason(name, reason))
+          .join(' ')
       : undefined;
   const passwordFieldError = (name: string) =>
     passwordError instanceof ApiError
-      ? passwordError.fields[name]?.join(' ')
+      ? passwordError.fields[name]
+          ?.map((reason) => translateFieldReason(name, reason))
+          .join(' ')
       : undefined;
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {

@@ -163,8 +163,11 @@ export class FcmHttpV1Transport {
     try {
       let response = await postMessage(token);
       if (response.status === 401) {
-        // Clear cached Google OAuth token and retry once in case of early revocation or clock skew.
-        this.cachedToken = null;
+        // Clear cached Google OAuth token only if it still matches the rejected token
+        // so concurrent 401 retries never wipe a freshly refreshed token.
+        if (this.cachedToken?.token === token) {
+          this.cachedToken = null;
+        }
         try {
           token = await this.accessToken();
           response = await postMessage(token);

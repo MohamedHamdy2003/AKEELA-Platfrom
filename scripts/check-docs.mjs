@@ -36,6 +36,10 @@ async function markdownFiles(directory) {
 const documents = [
   'AGENTS.md',
   'README.md',
+  'AKEELA-Features.md',
+  'AKEELA-Responses-Requests.md',
+  'AKEELA-Flows.md',
+  'AKEELA-DB-Design.md',
   ...(await markdownFiles('docs')),
   'apps/api/README.md',
   'apps/admin/README.md',

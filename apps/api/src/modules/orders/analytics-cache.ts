@@ -11,6 +11,15 @@ export interface AnalyticsWindow {
   days: number | null;
 }
 
+export function cairoDateIso(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
 export function addDaysIso(isoDate: string, deltaDays: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
   const dt = new Date(Date.UTC(y!, m! - 1, d! + deltaDays));
@@ -84,7 +93,7 @@ export async function resolveCairoAnalyticsWindow(
   const days =
     range === 'today' ? 1 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
 
-  const [{ today_iso, start_iso, since, prev_since }] = (await db.query(
+  const [{ today_iso, start_iso, since, until, prev_since }] = (await db.query(
     `WITH bounds AS (
       SELECT (NOW() AT TIME ZONE 'Africa/Cairo')::date AS today_date
     )
@@ -92,6 +101,7 @@ export async function resolveCairoAnalyticsWindow(
       to_char(today_date, 'YYYY-MM-DD') AS today_iso,
       to_char(today_date - ($1::int - 1), 'YYYY-MM-DD') AS start_iso,
       ((today_date - ($1::int - 1))::timestamp AT TIME ZONE 'Africa/Cairo') AS since,
+      ((today_date + 1)::timestamp AT TIME ZONE 'Africa/Cairo') AS until,
       ((today_date - ($1::int * 2 - 1))::timestamp AT TIME ZONE 'Africa/Cairo') AS prev_since
     FROM bounds`,
     [days],
@@ -100,6 +110,7 @@ export async function resolveCairoAnalyticsWindow(
       today_iso: string;
       start_iso: string;
       since: Date;
+      until: Date;
       prev_since: Date;
     },
   ];
@@ -108,6 +119,7 @@ export async function resolveCairoAnalyticsWindow(
     todayIso: today_iso,
     startIso: start_iso,
     since: new Date(since),
+    until: new Date(until),
     prevSince: new Date(prev_since),
     days,
   };

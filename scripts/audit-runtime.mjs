@@ -1,9 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const exception = 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf';
-const expires = '2026-12-18T23:59:59Z';
-export function reviewAudit(report, now = new Date()) {
+export function reviewAudit(report) {
   if (!report.vulnerabilities || !report.metadata || report.error)
     throw new Error('Invalid npm audit report; refusing to pass.');
   const findings = new Map();
@@ -18,15 +16,8 @@ export function reviewAudit(report, now = new Date()) {
         findings.set(source.url, source);
     }
   }
-  const blocked = [...findings.values()].filter(
-    (source) => source.url !== exception || now > new Date(expires),
-  );
   return {
-    blocked,
-    accepted:
-      findings.has(exception) &&
-      !blocked.some((source) => source.url === exception),
-    expires,
+    blocked: [...findings.values()],
   };
 }
 if (
@@ -46,16 +37,12 @@ if (
         `npm audit did not complete: ${result.error?.message ?? result.signal}`,
       );
     const review = reviewAudit(JSON.parse(result.stdout));
-    if (review.accepted)
-      console.log(
-        `Owner-approved temporary exception: ${exception}; expires ${expires}. See docs/SECURITY.md.`,
-      );
     for (const finding of review.blocked)
       console.error(`${finding.severity}: ${finding.name} ${finding.url}`);
     if (review.blocked.length) process.exitCode = 1;
     else
       console.log(
-        'Runtime audit passed the approved policy; no other moderate/high/critical advisories.',
+        'Runtime audit passed; no moderate, high, or critical advisories.',
       );
   } catch (error) {
     console.error(

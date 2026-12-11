@@ -11,7 +11,7 @@ import {
 import { Environment } from '../../config/environment';
 import { Semaphore } from '../../common/concurrency';
 
-const scryptConcurrency = new Semaphore(2);
+const scryptConcurrency = new Semaphore(2, 32);
 
 @Injectable()
 export class AuthCryptoService {

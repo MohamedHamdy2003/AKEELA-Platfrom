@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Environment, validateEnvironment } from '../src/config/environment';
 import { AuthCryptoService } from '../src/modules/auth/auth-crypto.service';
 import { AuthRateLimitGuard } from '../src/modules/auth/auth-rate-limit.guard';
+import { FixedWindowRateLimiter } from '../src/common/http/fixed-window-rate-limiter';
 import { ApiError } from '../src/common/http/api-error';
 
 const settings = validateEnvironment({
@@ -57,11 +58,14 @@ function context(
   email: string | undefined,
   headers: Record<string, unknown>,
   actorUserId?: string,
+  path = '/api/v1/auth/login',
 ): ExecutionContext {
   return {
     switchToHttp: () => ({
       getRequest: () => ({
         ip,
+        path,
+        url: path,
         body: email !== undefined ? { email } : {},
         ...(actorUserId
           ? {
@@ -140,5 +144,49 @@ test('auth configuration rejects missing/reused secrets and production cleartext
   assert.throws(() => validateEnvironment({ ...base, OTP_MAX_ATTEMPTS: '0' }));
   assert.throws(() =>
     validateEnvironment({ ...base, SMTP_USER: 'user', SMTP_PASSWORD: '' }),
+  );
+});
+
+test('FixedWindowRateLimiter preserves actively blocked keys under eviction pressure', () => {
+  const limiter = new FixedWindowRateLimiter(3);
+  assert.equal(limiter.consume('attacker', 1, 60_000).allowed, true);
+  assert.equal(limiter.consume('attacker', 1, 60_000).allowed, false);
+  // Attacker floods unique keys to try to evict their own blocked bucket.
+  for (let i = 0; i < 10; i += 1) {
+    limiter.consume(`decoy-${i}`, 5, 60_000);
+  }
+  assert.equal(limiter.consume('attacker', 1, 60_000).allowed, false);
+});
+
+test('auth refresh endpoint uses higher IP rate budget than login', () => {
+  const guard = new AuthRateLimitGuard(config);
+  const headers: Record<string, unknown> = {};
+  // AUTH_RATE_IP_LIMIT is 2, so refresh budget is >= 2*3 = 6.
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(
+      guard.canActivate(
+        context(
+          '127.0.0.5',
+          undefined,
+          headers,
+          undefined,
+          '/api/v1/auth/refresh',
+        ),
+      ),
+      true,
+    );
+  }
+  assert.throws(
+    () =>
+      guard.canActivate(
+        context(
+          '127.0.0.5',
+          undefined,
+          headers,
+          undefined,
+          '/api/v1/auth/refresh',
+        ),
+      ),
+    (error: unknown) => error instanceof ApiError && error.getStatus() === 429,
   );
 });

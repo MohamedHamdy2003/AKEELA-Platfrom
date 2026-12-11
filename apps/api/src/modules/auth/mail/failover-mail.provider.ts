@@ -3,12 +3,14 @@ import type { MailProvider, OutgoingMail } from './mail-provider.interface';
 
 const DEFAULT_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
 const DEFAULT_TRANSIENT_COOLDOWN_MS = 15 * 60 * 1000;
+const DEFAULT_MAX_TOTAL_MS = 18_000;
 
 export type FailureKind = 'quota' | 'recipient' | 'transient';
 
 export interface FailoverOptions {
   quotaCooldownMs?: number;
   transientCooldownMs?: number;
+  maxTotalMs?: number;
   now?: () => number;
 }
 
@@ -23,11 +25,15 @@ export function classifyMailError(error: unknown): FailureKind {
   const text =
     `${err?.code ?? ''} ${err?.message ?? ''} ${err?.response ?? ''}`.toLowerCase();
 
+  // Never treat 5.7.x policy/relay/sandbox errors as invalid recipient addresses.
+  const isPolicyOrRelayError =
+    /\b5\.7\.\d+\b|relaying denied|not verified/.test(text);
   if (
+    !isPolicyOrRelayError &&
     code !== undefined &&
     code >= 500 &&
     code < 600 &&
-    /5\.1\.1|5\.1\.2|5\.2\.2|user unknown|no such user|mailbox unavailable|mailbox full|mailbox quota|exceeded storage|recipient|invalid address/.test(
+    /5\.1\.1|5\.1\.2|5\.1\.10|5\.2\.2|user unknown|no such user|mailbox unavailable|mailbox full|mailbox quota|exceeded storage|recipient address rejected|unknown recipient|invalid recipient|invalid address|does not exist/.test(
       text,
     )
   ) {
@@ -51,6 +57,7 @@ export class FailoverMailProvider implements MailProvider {
   private readonly cooldownUntil = new Map<string, number>();
   private readonly quotaCooldownMs: number;
   private readonly transientCooldownMs: number;
+  private readonly maxTotalMs: number;
   private readonly now: () => number;
 
   constructor(
@@ -64,6 +71,7 @@ export class FailoverMailProvider implements MailProvider {
     this.quotaCooldownMs = options.quotaCooldownMs ?? DEFAULT_QUOTA_COOLDOWN_MS;
     this.transientCooldownMs =
       options.transientCooldownMs ?? DEFAULT_TRANSIENT_COOLDOWN_MS;
+    this.maxTotalMs = options.maxTotalMs ?? DEFAULT_MAX_TOTAL_MS;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -102,19 +110,30 @@ export class FailoverMailProvider implements MailProvider {
     }
 
     cooling.sort((a, b) => a.until - b.until);
-    // Try active providers first; keep cooling providers at the end as a last-resort safety net
-    // if every active provider fails on the current request.
-    return [
-      ...active,
-      ...cooling.map(({ key, index, provider }) => ({ key, index, provider })),
-    ];
+    // Try active providers first; keep at most one earliest-expiring cooling provider
+    // as a bounded last-resort safety net so outages never exceed reverse-proxy timeouts.
+    const fallbackCooling = cooling
+      .slice(0, 1)
+      .map(({ key, index, provider }) => ({
+        key,
+        index,
+        provider,
+      }));
+    return [...active, ...fallbackCooling];
   }
 
   async send(message: OutgoingMail): Promise<void> {
     const candidates = this.orderedCandidates();
+    const startedAt = this.now();
     let lastError: unknown;
 
     for (let i = 0; i < candidates.length; i += 1) {
+      if (i > 0 && this.now() - startedAt >= this.maxTotalMs) {
+        this.logger.warn(
+          `Mail failover budget (${this.maxTotalMs}ms) exhausted; aborting remaining providers.`,
+        );
+        break;
+      }
       const { key, index, provider } = candidates[i]!;
       try {
         await provider.send(message);

@@ -40,6 +40,7 @@ import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import brandIcon from '@akeela/brand/icon.png';
 import brandIconWebp from '@akeela/brand/icon.webp';
 import { useSessionRestore } from '@akeela/portal/use-session-restore';
+import { ArabicFields } from '@akeela/portal/arabic-fields';
 
 const RestaurantAnalyticsScreen = lazy(() =>
   import('./features/analytics').then((m) => ({
@@ -111,7 +112,9 @@ class ErrorBoundary extends Component<
 export function App() {
   return (
     <ErrorBoundary>
-      <Workspace />
+      <ArabicFields>
+        <Workspace />
+      </ArabicFields>
     </ErrorBoundary>
   );
 }
@@ -187,6 +190,8 @@ function Workspace() {
     useState<RealtimeStatus>('connecting');
   const lastStatusRefreshAt = useRef(0);
   const statusInFlightRef = useRef(false);
+  const statusRequestIdRef = useRef(0);
+  const statusAbortRef = useRef<AbortController | null>(null);
   const hasDashboardRef = useRef(false);
   hasDashboardRef.current = Boolean(dashboard && profile);
   const navigate = useCallback((key: string, filter?: string) => {
@@ -211,25 +216,48 @@ function Workspace() {
     ) {
       return;
     }
+    if (force) {
+      statusAbortRef.current?.abort();
+    }
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+    const requestId = ++statusRequestIdRef.current;
     statusInFlightRef.current = true;
     const generation = sessionGeneration.current;
     setError(null);
     setBusy(true);
     try {
       const [status, details] = await Promise.all([
-        api.request<Dashboard>('/restaurant/dashboard'),
-        api.request<Profile>('/restaurant/profile'),
+        api.request<Dashboard>('/restaurant/dashboard', {
+          signal: controller.signal,
+        }),
+        api.request<Profile>('/restaurant/profile', {
+          signal: controller.signal,
+        }),
       ]);
-      if (generation === sessionGeneration.current) {
+      if (
+        !controller.signal.aborted &&
+        requestId === statusRequestIdRef.current &&
+        generation === sessionGeneration.current
+      ) {
         lastStatusRefreshAt.current = Date.now();
         setDashboard(status.data);
         setProfile(details.data);
       }
     } catch (cause) {
-      if (generation === sessionGeneration.current) setError(cause);
+      if (
+        !controller.signal.aborted &&
+        requestId === statusRequestIdRef.current &&
+        generation === sessionGeneration.current
+      ) {
+        setError(cause);
+      }
     } finally {
-      statusInFlightRef.current = false;
-      if (generation === sessionGeneration.current) setBusy(false);
+      if (requestId === statusRequestIdRef.current) {
+        statusInFlightRef.current = false;
+        statusAbortRef.current = null;
+        if (generation === sessionGeneration.current) setBusy(false);
+      }
     }
   }, []);
   const forceRefreshStatus = useCallback(
@@ -239,10 +267,19 @@ function Workspace() {
   useEffect(() => {
     api.onSessionEnd = () => {
       sessionGeneration.current++;
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = null;
+      statusRequestIdRef.current++;
+      statusInFlightRef.current = false;
       lastStatusRefreshAt.current = 0;
       setUser(null);
       setDashboard(null);
       setProfile(null);
+      setBusy(false);
+      setError(null);
+      setOrdersStatus('');
+      setRealtimeStatus('connecting');
+      setLogoutOpen(false);
       setMobile(false);
     };
     api.onActivationDenied = () => {
@@ -263,7 +300,7 @@ function Workspace() {
       if (!active) return;
       stop = watchOrders({
         baseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
-        getToken: () => api.tokenForRealtime(),
+        getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
         changed: () => window.dispatchEvent(new Event('akeela:orders-changed')),
         status: setRealtimeStatus,
       });
@@ -316,7 +353,16 @@ function Workspace() {
         {restoring ? (
           <Loading />
         ) : (
-          <Failure error={restoreError} retry={retryRestore} />
+          <>
+            <Failure error={restoreError} retry={retryRestore} />
+            <button
+              type="button"
+              className="text-button"
+              onClick={forceLocalLogout}
+            >
+              تسجيل الخروج والعودة لتسجيل الدخول
+            </button>
+          </>
         )}
       </main>
     );

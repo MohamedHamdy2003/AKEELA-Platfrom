@@ -56,9 +56,17 @@ export class DeliveryService {
     driverId: string,
     manager: EntityManager,
   ) {
+    // Acquire FOR SHARE so concurrent updateDriver(is_active: false) under READ COMMITTED
+    // cannot commit alongside an order assignment running under SERIALIZABLE.
     const driver = await manager
       .getRepository(DeliveryDriver)
-      .findOneBy({ company_id: companyId, driver_id: driverId });
+      .createQueryBuilder('d')
+      .where('d.company_id = :companyId AND d.driver_id = :driverId', {
+        companyId,
+        driverId,
+      })
+      .setLock('pessimistic_read')
+      .getOne();
     if (!driver) throw new ApiError(404, 'NOT_FOUND', 'Driver not found.');
     if (!driver.is_active)
       throw new ApiError(409, 'DRIVER_UNAVAILABLE', 'Choose an active driver.');
@@ -108,11 +116,22 @@ export class DeliveryService {
       return repo.save(profile);
     });
   }
+  private async activeOwnedProfile(userId: string) {
+    const company = await this.ownedProfile(userId);
+    if (!company.is_active) {
+      throw new ApiError(
+        403,
+        'DELIVERY_COMPANY_INACTIVE',
+        'Delivery company service is not active.',
+      );
+    }
+    return company;
+  }
   async listDrivers(
     userId: string,
     query: { skip: number; take: number; is_active?: 'true' | 'false' },
   ) {
-    const company = await this.ownedProfile(userId);
+    const company = await this.activeOwnedProfile(userId);
     const [items, total] = await this.dataSource
       .getRepository(DeliveryDriver)
       .findAndCount({
@@ -129,7 +148,7 @@ export class DeliveryService {
     return { items, total };
   }
   async createDriver(userId: string, input: CreateDriverDto) {
-    const company = await this.ownedProfile(userId);
+    const company = await this.activeOwnedProfile(userId);
     const repo = this.dataSource.getRepository(DeliveryDriver);
     return repo.save(
       repo.create({
@@ -141,7 +160,7 @@ export class DeliveryService {
     );
   }
   async updateDriver(userId: string, driverId: string, input: UpdateDriverDto) {
-    const company = await this.ownedProfile(userId);
+    const company = await this.activeOwnedProfile(userId);
     return this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(DeliveryDriver);
       const driver = await repo

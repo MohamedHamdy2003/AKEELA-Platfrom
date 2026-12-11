@@ -1,9 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { unlink } from 'node:fs/promises';
-import { basename, join } from 'node:path';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { Environment } from '../../config/environment';
 import { ApiError } from '../../common/http/api-error';
@@ -15,6 +13,7 @@ import { RestaurantsService } from '../restaurants/restaurants.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { CartService } from '../cart/cart.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ImagesCleanupService } from '../images/images-cleanup.service';
 import {
   AuthChallenge,
   ChallengePurpose,
@@ -24,6 +23,7 @@ import { AuthCryptoService } from './auth-crypto.service';
 import { OtpMailService } from './otp-mail.service';
 import {
   ChangePasswordDto,
+  DeleteAccountDto,
   DeleteMeDto,
   PatchMeDto,
   RegisterDto,
@@ -36,12 +36,15 @@ export type CustomerOrderSummaryResolver = (
   manager: EntityManager,
 ) => Promise<{ activeCount: number; totalCount: number }>;
 
-const MANAGED_AVATAR_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/i;
+export type SessionRevokedHook = (sessionId: string) => void;
+export type UserRevokedHook = (userId: string) => void;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private customerOrderSummaryResolver?: CustomerOrderSummaryResolver;
+  private sessionRevokedHook?: SessionRevokedHook;
+  private userRevokedHook?: UserRevokedHook;
 
   constructor(
     private readonly db: DataSource,
@@ -55,23 +58,32 @@ export class AuthService {
     private readonly mail: OtpMailService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService<Environment, true>,
+    @Optional() private readonly imagesCleanup?: ImagesCleanupService,
   ) {}
 
   registerCustomerOrderSummary(resolver: CustomerOrderSummaryResolver): void {
     this.customerOrderSummaryResolver = resolver;
   }
 
-  private extractManagedAvatarFilename(url: string | null): string | null {
-    if (!url) return null;
-    const marker = '/images/';
-    const index = url.lastIndexOf(marker);
-    if (index === -1) return null;
-    const candidate = basename(
-      url.slice(index + marker.length).split(/[?#]/)[0]!,
-    );
-    return MANAGED_AVATAR_PATTERN.test(candidate)
-      ? candidate.toLowerCase()
-      : null;
+  registerSessionRevokedHook(hook: SessionRevokedHook): void {
+    this.sessionRevokedHook = hook;
+  }
+
+  registerUserRevokedHook(hook: UserRevokedHook): void {
+    this.userRevokedHook = hook;
+  }
+
+  async revokeUserSessionsInTransaction(
+    userId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    await this.revokeAll(userId, manager);
+    await manager
+      .getRepository(AuthChallenge)
+      .update(
+        { user_id: userId, consumed_at: IsNull() },
+        { consumed_at: new Date() },
+      );
   }
 
   private unauthorized(): never {
@@ -192,7 +204,47 @@ export class AuthService {
       const code = await this.issueCode(account, purpose, manager);
       return code ? { email: account.email, code } : null;
     });
-    if (result) await this.mail.send(result.email, purpose, result.code);
+    if (result) {
+      if (this.config.get('NODE_ENV', { infer: true }) === 'test') {
+        await this.mail.send(result.email, purpose, result.code);
+      } else {
+        // Dispatch asynchronously outside test mode so unknown/ineligible emails
+        // cannot be distinguished by SMTP response latency.
+        void this.mail.send(result.email, purpose, result.code).catch((err) => {
+          this.logger.warn(
+            `Background OTP email delivery failed (${purpose}): ${String(err)}`,
+          );
+        });
+      }
+    }
+  }
+
+  private async incrementAttemptIfMatchesHash(
+    userId: string,
+    purpose: ChallengePurpose,
+    expectedHash: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    const repo = manager.getRepository(AuthChallenge);
+    const challenge = await repo
+      .createQueryBuilder('c')
+      .addSelect('c.otp_hash')
+      .where('c.user_id = :userId AND c.purpose = :purpose', {
+        userId,
+        purpose,
+      })
+      .setLock('pessimistic_write')
+      .getOne();
+    if (
+      !challenge ||
+      challenge.consumed_at ||
+      challenge.expires_at <= new Date() ||
+      challenge.otp_hash !== expectedHash
+    ) {
+      return;
+    }
+    challenge.attempt_count += 1;
+    await repo.save(challenge);
   }
 
   private async consumeCode(
@@ -453,6 +505,7 @@ export class AuthService {
           { revoked_at: new Date() },
         );
     });
+    this.sessionRevokedHook?.(actor.sessionId);
   }
   async resetPassword(input: ResetPasswordDto): Promise<void> {
     const candidate = await this.users.byEmail(input.email);
@@ -484,6 +537,8 @@ export class AuthService {
         precheck.otp_hash,
       )
     ) {
+      // Only increment attempts if the locked challenge still holds the exact
+      // prechecked hash so a newly issued OTP is never consumed and burned.
       await this.db.transaction(async (manager) => {
         const account = await this.users.byId(
           candidate.user_id,
@@ -492,7 +547,12 @@ export class AuthService {
           true,
         );
         if (account?.is_active) {
-          await this.consumeCode(account, 'Password_Reset', input.otp, manager);
+          await this.incrementAttemptIfMatchesHash(
+            account.user_id,
+            'Password_Reset',
+            precheck.otp_hash,
+            manager,
+          );
         }
       });
       this.invalidOtp();
@@ -512,13 +572,19 @@ export class AuthService {
         return false;
       await this.users.update(
         account.user_id,
-        { password_hash: hash },
+        {
+          password_hash: hash,
+          ...(!account.email_verified_at
+            ? { email_verified_at: new Date() }
+            : {}),
+        },
         manager,
       );
       await this.revokeAll(account.user_id, manager);
       return true;
     });
     if (!success) this.invalidOtp();
+    this.userRevokedHook?.(candidate.user_id);
   }
   async changePassword(
     actor: AuthActor,
@@ -532,14 +598,19 @@ export class AuthService {
       false,
       true,
     );
+    if (!candidate) this.unauthorized();
     if (
-      !candidate ||
       !(await this.crypto.verifyPassword(
         input.current_password,
         candidate.password_hash,
       ))
-    )
-      this.unauthorized();
+    ) {
+      throw new ApiError(
+        401,
+        'INVALID_CURRENT_PASSWORD',
+        'Current password is incorrect.',
+      );
+    }
     const hash = await this.crypto.hashPassword(input.new_password);
     await this.db.transaction(async (manager) => {
       const account = await this.users.byId(actor.userId, manager, true, true);
@@ -562,6 +633,7 @@ export class AuthService {
         { consumed_at: new Date() },
       );
     });
+    this.userRevokedHook?.(actor.userId);
   }
   private async assertLiveSession(
     actor: AuthActor,
@@ -598,13 +670,6 @@ export class AuthService {
             'Restaurant management is not active.',
           );
       }
-      if (input.cus_avatar_url !== undefined && current.role !== 'Customer')
-        throw new ApiError(
-          422,
-          'VALIDATION_ERROR',
-          'Only customers have an avatar.',
-          { cus_avatar_url: ['Not available for this role.'] },
-        );
       if (input.full_name !== undefined || input.phone !== undefined)
         await this.users.update(
           current.user_id,
@@ -616,15 +681,75 @@ export class AuthService {
           },
           manager,
         );
-      if (input.cus_avatar_url !== undefined)
-        await this.customers.setAvatar(
-          current.user_id,
-          input.cus_avatar_url,
-          manager,
-        );
       return (await this.users.byId(current.user_id, manager))!;
     });
     return this.userData(account);
+  }
+
+  private async executeCustomerDeletion(
+    account: Account,
+    manager: EntityManager,
+    options?: { allowUnverified?: boolean },
+  ): Promise<string | null> {
+    if (account.role !== 'Customer') {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Only customer accounts can be self-deleted. Contact platform administration for business account closure.',
+      );
+    }
+
+    await this.customers.lockForCart(account.user_id, manager, {
+      allowUnverified: options?.allowUnverified,
+    });
+    const summary = this.customerOrderSummaryResolver
+      ? await this.customerOrderSummaryResolver(account.user_id, manager)
+      : await this.fallbackCustomerOrderSummary(account.user_id, manager);
+    if (summary.activeCount > 0) {
+      throw new ApiError(
+        409,
+        'ACTIVE_ORDER_EXISTS',
+        'Complete or cancel your active orders before deleting your account.',
+      );
+    }
+
+    const profile = await this.customers.profile(account.user_id, manager);
+    const avatarUrl = profile?.cus_avatar_url ?? null;
+
+    await this.cart.clearInTransaction(account.user_id, manager);
+    await this.customers.deleteAllAddresses(account.user_id, manager);
+    // Delete AuthSession before DeviceToken to match AuthCleanupService CASCADE lock order
+    // (auth_sessions -> device_tokens) and avoid 40P01 deadlocks.
+    await manager
+      .getRepository(AuthSession)
+      .delete({ user_id: account.user_id });
+    await this.notifications.deleteAllForUser(account.user_id, manager);
+    await manager
+      .getRepository(AuthChallenge)
+      .delete({ user_id: account.user_id });
+
+    if (summary.totalCount === 0) {
+      await this.customers.deleteProfile(account.user_id, manager);
+      await this.users.deleteUser(account.user_id, manager);
+    } else {
+      await this.customers.setAvatar(account.user_id, null, manager);
+      const suffix = randomBytes(6).toString('hex');
+      await this.users.update(
+        account.user_id,
+        {
+          full_name: 'Deleted Account',
+          email: `deleted-${account.user_id}-${suffix}@deleted.akeela.invalid`,
+          phone_number: `del-${account.user_id}`,
+          password_hash: '!deleted!',
+          is_active: false,
+          email_verified_at: null,
+          deleted_at: new Date(),
+        },
+        manager,
+      );
+    }
+
+    return avatarUrl;
   }
 
   async deleteMe(actor: AuthActor, input: DeleteMeDto): Promise<void> {
@@ -665,69 +790,57 @@ export class AuthService {
         this.unauthorized();
       await this.assertLiveSession(actor, manager);
       this.checkAccount(account);
-      if (account.role !== 'Customer') {
-        throw new ApiError(
-          403,
-          'FORBIDDEN',
-          'Only customer accounts can be self-deleted. Contact platform administration for business account closure.',
-        );
-      }
-
-      await this.customers.lockForCart(account.user_id, manager);
-      const summary = this.customerOrderSummaryResolver
-        ? await this.customerOrderSummaryResolver(account.user_id, manager)
-        : await this.fallbackCustomerOrderSummary(account.user_id, manager);
-      if (summary.activeCount > 0) {
-        throw new ApiError(
-          409,
-          'ACTIVE_ORDER_EXISTS',
-          'Complete or cancel your active orders before deleting your account.',
-        );
-      }
-
-      const profile = await this.customers.profile(account.user_id, manager);
-      const avatarUrl = profile?.cus_avatar_url ?? null;
-
-      await this.cart.clearInTransaction(account.user_id, manager);
-      await this.customers.deleteAllAddresses(account.user_id, manager);
-      await this.notifications.deleteAllForUser(account.user_id, manager);
-      await manager
-        .getRepository(AuthChallenge)
-        .delete({ user_id: account.user_id });
-      await manager
-        .getRepository(AuthSession)
-        .delete({ user_id: account.user_id });
-
-      if (summary.totalCount === 0) {
-        await this.customers.deleteProfile(account.user_id, manager);
-        await this.users.deleteUser(account.user_id, manager);
-      } else {
-        await this.customers.setAvatar(account.user_id, null, manager);
-        const suffix = randomBytes(6).toString('hex');
-        await this.users.update(
-          account.user_id,
-          {
-            full_name: 'Deleted Account',
-            email: `deleted-${account.user_id}-${suffix}@deleted.akeela.invalid`,
-            phone_number: `del-${account.user_id}`,
-            password_hash: '!deleted!',
-            is_active: false,
-            email_verified_at: null,
-            deleted_at: new Date(),
-          },
-          manager,
-        );
-      }
-
-      return avatarUrl;
+      return this.executeCustomerDeletion(account, manager);
     });
 
-    const avatarFilename = this.extractManagedAvatarFilename(previousAvatarUrl);
-    if (avatarFilename) {
-      const storagePath = this.config.get('IMAGE_STORAGE_PATH', {
-        infer: true,
+    this.userRevokedHook?.(actor.userId);
+    if (previousAvatarUrl) {
+      await this.imagesCleanup?.deleteManagedImageIfUnreferenced(
+        previousAvatarUrl,
+      );
+    }
+  }
+
+  async deleteAccountByCredentials(input: DeleteAccountDto): Promise<void> {
+    const candidate = await this.users.byEmail(input.email);
+    const valid = await this.crypto.verifyPassword(
+      input.password,
+      candidate?.password_hash ?? null,
+    );
+    if (!candidate || !valid) this.unauthorized();
+    if (!candidate.is_active || candidate.deleted_at !== null) {
+      throw new ApiError(403, 'FORBIDDEN', 'This account is inactive.');
+    }
+    if (candidate.role !== 'Customer') {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Only customer accounts can be self-deleted. Contact platform administration for business account closure.',
+      );
+    }
+
+    const previousAvatarUrl = await this.db.transaction(async (manager) => {
+      const account = await this.users.byId(
+        candidate.user_id,
+        manager,
+        true,
+        true,
+      );
+      if (!account || account.password_hash !== candidate.password_hash)
+        this.unauthorized();
+      if (!account.is_active || account.deleted_at !== null) {
+        throw new ApiError(403, 'FORBIDDEN', 'This account is inactive.');
+      }
+      return this.executeCustomerDeletion(account, manager, {
+        allowUnverified: true,
       });
-      await unlink(join(storagePath, avatarFilename)).catch(() => undefined);
+    });
+
+    this.userRevokedHook?.(candidate.user_id);
+    if (previousAvatarUrl) {
+      await this.imagesCleanup?.deleteManagedImageIfUnreferenced(
+        previousAvatarUrl,
+      );
     }
   }
 
@@ -852,6 +965,7 @@ export class AuthService {
       role: account.role,
       is_active: account.is_active,
       email_verified_at: account.email_verified_at,
+      deleted_at: account.deleted_at ?? null,
       profile,
       created_at: account.created_at,
       updated_at: account.updated_at,

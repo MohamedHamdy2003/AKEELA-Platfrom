@@ -63,21 +63,21 @@ The server selector defaults to this API origin. Try it out sends REAL requests 
 `;
 
 const rules: Record<string, string> = {
-  '01': 'Public registration is only for Customer and Restaurant. Email verification does not log in; call login next. Restaurant owners start Pending and need Admin activation before management. Login requires an active, email-verified account. Registration can succeed even if email delivery fails; read the message and use resend after cooldown. Password change/reset revokes all sessions; log in again. PATCH /me avatar is Customer-only; email/role/activity cannot be changed here. DELETE /me permanently deletes a Customer account after confirming password (blocked with 409 ACTIVE_ORDER_EXISTS if any Pending/Accepted/Picked_Up order exists; hard-deletes zero-order accounts or anonymizes PII while preserving historical order records, revoking all sessions and releasing email/phone). Pending/Suspended restaurant owners may read their own account/profile/dashboard and use auth/security, but cannot edit account/profile or manage catalog/orders/images.',
+  '01': 'Public registration is only for Customer and Restaurant. Email verification does not log in; call login next. Restaurant owners start Pending and need Admin activation before management. Login requires an active, email-verified account. Registration can succeed even if email delivery fails; read the message and use resend after cooldown. Password change/reset revokes all sessions; log in again. PATCH /me/password returns 401 INVALID_CURRENT_PASSWORD when current_password is wrong (session stays active). PATCH /me updates only full_name and phone across all roles (email/role/activity cannot be changed here; Customer avatars are managed via PUT /customer/avatar and DELETE /customer/avatar). DELETE /me and public POST /auth/delete-account permanently delete a Customer account after confirming password (blocked with 409 ACTIVE_ORDER_EXISTS if any Pending/Accepted/Picked_Up order exists; hard-deletes zero-order accounts or anonymizes PII while preserving historical order records, revoking all sessions and releasing email/phone; POST /auth/delete-account also supports unverified Customers without a login session). Pending/Suspended restaurant owners may read their own account/profile/dashboard and use auth/security, but cannot edit account/profile or manage catalog/orders/images.',
   '02': 'Admin only. The single Admin is provisioned by CLI; POST /admin/users with role Admin returns 409. Delivery_Company creation requires one profile object. Disabling the Admin or a Delivery_Company account is blocked in this single-company version. Restaurant activation accepts Active or Suspended; Pending is assigned at registration.',
   '03': 'Customer only; address ownership is enforced. Maximum 2 saved addresses; a third returns 409 CONFLICT. Only one address is default. One-time checkout addresses do not count as saved addresses.',
-  '04': 'Restaurant only. Reading profile/dashboard is allowed while Pending/Suspended; edits require activation Active. is_active=false pauses new orders and public sale, while existing orders can still be processed. Closing earlier than opening supports overnight hours. Hours use Africa/Cairo.',
+  '04': 'Restaurant only. Reading profile/dashboard is allowed while Pending/Suspended; edits require activation Active. is_active=false pauses new orders and public sale, while existing orders can still be processed. closes_at must differ from opens_at; closing earlier than opening supports overnight hours. Hours use Africa/Cairo.',
   '05': 'Restaurant only; active, verified owner with activation Active. Category names are unique within the restaurant, not globally. New categories automatically receive the next sequential display_order (1..N). PATCH display_order swaps positions atomically with the existing category at that position. Categories include product_count; DELETE is allowed only when product_count is 0 (compacting remaining orders to 1..N). Own lists include inactive records.',
   '06': 'Restaurant only; activation Active. Category must belong to the owner, or may be null for unlinked inactive products. Unlinked products are always inactive (is_active=false) and cannot be activated until linked to a category; linking an unlinked product auto-activates it unless is_active=false is passed. Filter with cat_id or unlinked=true|false. DELETE permanently deletes only unlinked products (cat_id=null), preserves order item snapshots, and auto-deactivates addons left with zero product links. Price and name edits do not rewrite order snapshots.',
   '07': 'Restaurant only; activation Active. New addons start unlinked and inactive (is_active=false) and cannot be activated until linked to at least one product. Linking an unlinked addon to its first product via PUT auto-activates it; unlinking from its last product auto-deactivates it. Filter with unlinked=true|false; responses include linked_product_ids. DELETE permanently deletes only unlinked addons (zero active product links) while preserving order item addon snapshots. Customers select only linked, active addons in the cart. Offers cannot have addons. PUT link returns 200 for both creation and update. Link list is a plain array without pagination meta.',
   '08': 'Restaurant only; activation Active. initial_price and real_price are decimal EGP strings; real_price must not exceed initial_price. starts_at must be before expires_at, both with explicit Z or UTC offset. Owner list includes inactive/expired offers; public sale requires an eligible restaurant and current active offer.',
   '09': 'Public, no JWT required. Shows approved, active restaurants with active verified owners and eligible catalog entries only. Products require an active category. Offers must be active and within their sale dates. A closed restaurant can appear with is_open=false, but checkout requires it to be open. Product details include only allowed active addons.',
   '10': 'Delivery_Company only. Drivers are dispatcher-managed records, not login accounts. Ownership is checked. Company service/account cannot be disabled in this single-company version (409 CONFLICT); individual driver activity is editable.',
-  '11': 'Customer only; owned cart. One restaurant per cart: another restaurant returns 409 CART_RESTAURANT_CONFLICT unless the current cart has zero items; clear a non-empty cart explicitly first. Item is product OR offer, never both/neither. Offers take no addons. Addon quantity is the total for the whole line. Matching product/addon ratios merge quantities; different ratios remain separate rows. On PATCH, supplied addons replace the selection; [] clears it. Omitted addons stay unchanged; send the intended addon totals when changing quantity. Quantity 0 or removing the last item clears the line and deletes the empty parent cart automatically. No business cart caps; storage/money overflow still returns an error. Prices and is_available are calculated from the current catalog. Quote validates current sale/address data but does not reserve prices or create an order.',
+  '11': 'Customer only; owned cart. One restaurant per cart: another restaurant returns 409 CART_RESTAURANT_CONFLICT unless the current cart has zero items; clear a non-empty cart explicitly first. Item is product OR offer, never both/neither. Offers take no addons. Addon quantity is the total for the whole line. Optional per-item preparation notes (up to 500 characters) are trimmed and preserved into order item snapshots. Matching product/addon ratios and notes merge quantities; different ratios or notes remain separate rows. On PATCH, supplied addons replace the selection; [] clears it. Omitted addons stay unchanged; send the intended addon totals when changing quantity. Quantity 0 or removing the last item clears the line and deletes the empty parent cart automatically. No business cart caps; storage/money overflow still returns an error. Prices and is_available are calculated from the current catalog. Quote validates current sale/address data but does not reserve prices or create an order.',
   '12': 'Customer only; owned orders. Checkout accepts exactly one owned address_id OR one-time delivery_address; notes optional. It validates availability and uses current server prices and delivery fee (initially 30.00 EGP), creates a Pending order and clears the cart in one transaction. No quote_token, expected_total_price, checkout_key or request hash is accepted. Order items, addon prices and destination are snapshots. Cancel is only allowed while Pending. No automatic retry guarantee for checkout.',
   '13': 'Restaurant only; activation Active. Pausing new sales via is_active=false does not block existing orders. Accept/reject require Pending. Accept atomically assigns the configured delivery company; missing/unavailable company returns 409 DELIVERY_COMPANY_UNAVAILABLE and leaves Pending. Retrying accept on an already Accepted order returns its current state. Other invalid transitions return 409. Date bounds are inclusive whole days in Africa/Cairo; date_from must not follow date_to.',
   '14': 'Admin routes require Admin; Delivery_Company routes require the assigned company. Company assignment is automatic when the restaurant accepts, never manual by Admin. Assign or reassign an owned active driver while Accepted or Picked_Up; driver assignment (PUT /delivery-company/orders/{order_id}/driver) immediately transitions the order to Picked_Up. Explicit pickup (POST /delivery-company/orders/{order_id}/pickup) is idempotent across Accepted and Picked_Up; delivery changes Picked_Up to Delivered, and Picked_Up orders auto-deliver after 90 minutes. Invalid transitions return 409; driver absence can return DRIVER_REQUIRED. Admin fail is allowed only from Accepted/Picked_Up. Pickup location is current restaurant data; customer destination/prices remain snapshots. Date filters are inclusive whole Cairo days, date_from <= date_to.',
-  '15': 'Customer avatar requires Customer; restaurant/profile/product/offer images require the owner Restaurant with activation Active. Exactly one binary field named file; no extra fields/files. JPEG, PNG or WebP only, non-animated, at most 5 MiB (5242880 bytes) and 16777216 input pixels. Content is checked, metadata removed and image converted to WebP with target-aware bounds without enlargement. The related URL is saved automatically. Ten upload attempts per account per minute; 429 may occur. Unreferenced files older than 24 hours are cleaned up automatically.',
+  '15': 'Customer avatar endpoints require Customer; restaurant/profile/product/offer images require the owner Restaurant with activation Active. PUT upload routes take exactly one binary field named file; no extra fields/files. JPEG, PNG or WebP only, non-animated, at most 5 MiB (5242880 bytes) and 16777216 input pixels. Content is checked, metadata removed and image converted to WebP with target-aware bounds without enlargement. The related URL is saved automatically, and replaced managed images are unlinked immediately if unreferenced. DELETE /customer/avatar clears cus_avatar_url to null and unlinks the previous managed file if unreferenced. Ten upload attempts per account per minute; 429 may occur with Retry-After. Unreferenced files older than 24 hours are also cleaned up automatically.',
   '16': 'Public operational checks, no JWT required. live checks process liveness; ready verifies the database with SELECT 1. Database failure returns 503 NOT_READY without connection details.',
   '18': 'Authenticated users register and manage FCM device tokens bound to their active session (up to 15 devices per account; re-registering an existing token reassigns it to the current user/session). Order lifecycle events automatically trigger best-effort FCM HTTP v1 pushes to relevant active recipients and prune permanently unregistered tokens. Admin can dispatch custom or test notifications to a single user_id or role.',
 };
@@ -166,13 +166,14 @@ function example(
 }
 
 function errors(doc: OperationDoc): OperationObject['responses'] {
+  const isUpload = doc.tag.startsWith('15') && doc.method === 'put';
   const out: OperationObject['responses'] = {};
   const definitions: [number, string, string][] = [
     [400, 'REQUEST_FAILED', 'Invalid request body or multipart input.'],
     [
       422,
       'VALIDATION_ERROR',
-      doc.tag.startsWith('15')
+      isUpload
         ? 'Invalid file or input. Image uploads may also return INVALID_IMAGE.'
         : 'Invalid fields, ID or input values.',
     ],
@@ -183,7 +184,9 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
       [
         401,
         'UNAUTHENTICATED',
-        'Missing, invalid, expired or revoked access session.',
+        doc.path === '/api/v1/me/password'
+          ? 'Missing, invalid, expired or revoked access session (UNAUTHENTICATED), or wrong current_password (INVALID_CURRENT_PASSWORD; session remains active).'
+          : 'Missing, invalid, expired or revoked access session.',
       ],
       [
         403,
@@ -198,6 +201,15 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
         403,
         'EMAIL_NOT_VERIFIED',
         'Email verification required or account inactive (FORBIDDEN).',
+      ],
+    );
+  if (doc.path.endsWith('/delete-account'))
+    definitions.push(
+      [401, 'UNAUTHENTICATED', 'Incorrect email or password.'],
+      [
+        403,
+        'FORBIDDEN',
+        'Account deletion is available for Customer accounts only.',
       ],
     );
   if (
@@ -217,7 +229,6 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
     ]);
   if (
     doc.path.includes('{') ||
-    doc.path.includes('/restaurants') ||
     [
       '/api/v1/restaurant/profile',
       '/api/v1/restaurant/dashboard',
@@ -255,28 +266,26 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
       'CONFLICT',
       'Order operation conflict. Codes: CONFLICT (invalid state), ORDER_CONFLICT (refresh order), DELIVERY_COMPANY_UNAVAILABLE (accept leaves Pending), DRIVER_REQUIRED (assign driver first), DRIVER_UNAVAILABLE (select active driver). Codes depend on the action.',
     ]);
-  if (doc.path === '/api/v1/me' && doc.method === 'delete')
+  if (
+    (doc.path === '/api/v1/me' && doc.method === 'delete') ||
+    doc.path === '/api/v1/auth/delete-account'
+  )
     definitions.push([
       409,
       'ACTIVE_ORDER_EXISTS',
       'Customer still has an active order (Pending, Accepted, or Picked_Up). Complete or cancel it before deleting the account.',
     ]);
-  if (
-    doc.path.startsWith('/api/v1/auth/') ||
-    doc.path === '/api/v1/me/password' ||
-    (doc.path === '/api/v1/me' && doc.method === 'delete') ||
-    doc.tag.startsWith('15')
-  )
+  if (!doc.path.startsWith('/api/v1/health/'))
     definitions.push([
       429,
       'RATE_LIMITED',
       'Too many requests or OTP resend cooldown.',
     ]);
-  if (doc.tag.startsWith('15'))
+  if (isUpload)
     definitions.push([
       413,
-      'REQUEST_FAILED',
-      'File exceeds the 5 MiB limit. IMAGE_TOO_LARGE is also used by the image service.',
+      'IMAGE_TOO_LARGE',
+      'File exceeds the 5 MiB limit (5,242,880 bytes).',
     ]);
   if (doc.path.endsWith('/health/ready'))
     definitions.push([503, 'NOT_READY', 'Database is unavailable.']);
@@ -294,7 +303,7 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
               ...(status === 422
                 ? {
                     fields: {
-                      [doc.tag.startsWith('15')
+                      [isUpload
                         ? 'file'
                         : (Object.keys(doc.bodyExample ?? {})[0] ??
                           doc.path.match(/\{(\w+)\}/)?.[1] ??
@@ -307,11 +316,11 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
         },
       },
     };
-    if (status === 429 && doc.tag.startsWith('01'))
+    if (status === 429)
       out[status].headers = {
         'Retry-After': {
           description:
-            'Seconds to wait when supplied by the authentication rate limiter; service cooldown errors may omit it.',
+            'Seconds to wait before retrying when supplied by the rate limiter; service cooldown errors may omit it.',
           schema: { type: 'integer', minimum: 1 },
         },
       };
@@ -320,7 +329,7 @@ function errors(doc: OperationDoc): OperationObject['responses'] {
 }
 
 function documentBody(doc: OperationDoc, operation: OperationObject): void {
-  if (doc.tag.startsWith('15')) {
+  if (doc.tag.startsWith('15') && doc.method === 'put') {
     operation.requestBody = {
       required: true,
       content: {

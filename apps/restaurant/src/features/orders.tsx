@@ -100,11 +100,13 @@ export function Orders({
       onInitialStatusConsumed?.();
     }
   }, [initialStatus, onInitialStatusConsumed]);
-  const hasCompleteDateRange = Boolean(filters.date_from && filters.date_to);
+  const hasInvalidDateOrder = Boolean(
+    filters.date_from && filters.date_to && filters.date_from > filters.date_to,
+  );
   const requestFilters = {
     status: filters.status,
-    date_from: hasCompleteDateRange ? filters.date_from : '',
-    date_to: hasCompleteDateRange ? filters.date_to : '',
+    date_from: hasInvalidDateOrder ? '' : filters.date_from,
+    date_to: hasInvalidDateOrder ? '' : filters.date_to,
   };
   const resource = useResource<OrderSummary[]>(
     '/restaurant/orders' + query({ page, per_page: 20, ...requestFilters }),

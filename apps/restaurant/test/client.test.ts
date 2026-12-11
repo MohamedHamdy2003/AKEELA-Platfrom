@@ -110,3 +110,35 @@ test('money is formatted and summed without floating point or BIGINT precision l
   assert.equal(sumMoney(['0.10', '0.20']), '0.30');
   assert.equal(money('10000000000.00'), '10,000,000,000.00 ج.م');
 });
+test('wrong current password on PATCH /me/password keeps session active without refresh', async () => {
+  const calls: string[] = [];
+  let ended = 0;
+  const client = new ApiClient('/api/v1', async (url) => {
+    calls.push(String(url));
+    return new Response(
+      JSON.stringify({
+        success: false,
+        message: 'Current password is incorrect.',
+        error: { code: 'INVALID_CURRENT_PASSWORD' },
+      }),
+      { status: 401 },
+    );
+  });
+  client.onSessionEnd = () => {
+    ended++;
+  };
+  client.setSession(tokens);
+  await assert.rejects(
+    client.request('/me/password', {
+      method: 'PATCH',
+      body: { current_password: 'Wrong1', new_password: 'NewPassword2026' },
+    }),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.status === 401 &&
+      error.code === 'INVALID_CURRENT_PASSWORD' &&
+      errorMessage(error) === 'كلمة المرور الحالية غير صحيحة.',
+  );
+  assert.deepEqual(calls, ['/api/v1/me/password']);
+  assert.equal(ended, 0);
+});

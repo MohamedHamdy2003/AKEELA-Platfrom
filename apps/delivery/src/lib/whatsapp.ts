@@ -1,17 +1,11 @@
 import type { Driver, Order } from '@akeela/portal/models';
+import { latinDigits } from '@akeela/portal/arabic-date-utils';
 
-const ARABIC_INDIC_DIGITS = /[٠-٩]/g;
-
-function normalizeDigits(value: string): string {
-  return value.replace(ARABIC_INDIC_DIGITS, (digit) =>
-    String(digit.charCodeAt(0) - 0x0660),
-  );
-}
-
-function formatMoney(value: string): string {
-  const [whole, fraction = '00'] = value.split('.');
+function formatMoney(value: string | null | undefined): string {
+  if (!value) return '0.00 EGP';
+  const [whole = '0', fraction = '00'] = String(value).split('.');
   return (
-    whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',') +
+    whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') +
     '.' +
     fraction.padEnd(2, '0').slice(0, 2) +
     ' EGP'
@@ -27,7 +21,7 @@ function googleMapsUrl(latitude: string, longitude: string): string {
  * (country code + national number, no leading `+` or `00`).
  */
 export function normalizeWhatsAppPhone(phone: string): string | null {
-  const cleaned = normalizeDigits(phone).replace(/[^\d+]/g, '');
+  const cleaned = latinDigits(phone).replace(/[^\d+]/g, '');
   if (!cleaned) return null;
 
   let digits = cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
@@ -98,6 +92,8 @@ export function buildDriverOrderWhatsAppMessage(
   return lines.join('\n');
 }
 
+const MAX_WHATSAPP_ENCODED_TEXT = 4000;
+
 export function buildDriverOrderWhatsAppUrl(
   order: Order,
   driver?: Pick<Driver, 'driver_name' | 'driver_phone'>,
@@ -105,6 +101,26 @@ export function buildDriverOrderWhatsAppUrl(
   if (!driver?.driver_phone) return null;
   const phone = normalizeWhatsAppPhone(driver.driver_phone);
   if (!phone) return null;
-  const text = buildDriverOrderWhatsAppMessage(order, driver);
-  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  let text = buildDriverOrderWhatsAppMessage(order, driver);
+  let encoded = encodeURIComponent(text);
+  if (encoded.length > MAX_WHATSAPP_ENCODED_TEXT) {
+    const compactOrder: Order = {
+      ...order,
+      items: order.items.slice(0, 10),
+    };
+    text = buildDriverOrderWhatsAppMessage(compactOrder, driver);
+    if (order.items.length > 10) {
+      text += `\n… (+${order.items.length - 10} أصناف أخرى في لوحة التوصيل)`;
+    }
+    encoded = encodeURIComponent(text);
+    if (encoded.length > MAX_WHATSAPP_ENCODED_TEXT) {
+      // Truncate cleanly on UTF-16 code point boundary before re-encoding.
+      const chars = Array.from(text);
+      while (chars.length > 0 && encoded.length > MAX_WHATSAPP_ENCODED_TEXT) {
+        chars.splice(Math.floor(chars.length * 0.85));
+        encoded = encodeURIComponent(chars.join('') + '\n…');
+      }
+    }
+  }
+  return `https://wa.me/${phone}?text=${encoded}`;
 }

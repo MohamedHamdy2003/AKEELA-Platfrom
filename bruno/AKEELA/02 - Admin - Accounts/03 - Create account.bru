@@ -31,6 +31,13 @@ body:json {
   }
 }
 
+script:post-response {
+  if (res.getStatus() === 201) {
+    const id = res.getBody()?.data?.user_id;
+    if (id) bru.setVar('user_id', id);
+  }
+}
+
 tests {
   test('Successful create account', function () {
     expect(res.getStatus()).to.equal(201);

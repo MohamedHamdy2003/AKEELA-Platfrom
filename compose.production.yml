@@ -219,9 +219,9 @@ services:
       - '443:443'
       - '443:443/udp'
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./deploy/routes.caddy:/etc/caddy/routes.caddy:ro
-      - ./deploy/frontend-routes.caddy:/etc/caddy/frontend-routes.caddy:ro
+      - ${CADDY_CONFIG_DIR:-./deploy}/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_CONFIG_DIR:-./deploy}/routes.caddy:/etc/caddy/routes.caddy:ro
+      - ${CADDY_CONFIG_DIR:-./deploy}/frontend-routes.caddy:/etc/caddy/frontend-routes.caddy:ro
       - images:/srv/images:ro
       - caddy_data:/data
       - caddy_config:/config

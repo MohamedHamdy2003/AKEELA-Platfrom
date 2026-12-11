@@ -718,6 +718,6 @@ erDiagram
 
 ## Implementation Status
 
-- All listed tables and the history view are implemented: twenty entity tables, eight migrations.
-- Image uploads update existing URL fields; files live in a persistent VPS volume and are served publicly from `/images`. No binary image column or new table.
-- Features 01-17 are implemented. Hostinger deployment is live with verified public HTTPS; backups and a future Admin delivery-fee setting remain deferred.
+- All listed tables, `device_tokens`, `orders.picked_up_at`, composite/partial integrity constraints (`fk_products_restaurant`, `ck_users_deleted_state`, `uq_users_single_admin`, `uq_categories_rest_title_norm`, composite `fk_device_tokens_session`), search/analytics/listing indexes, and the `orders_history` view are implemented across 21 entity tables and 11 reviewed migrations (through `1795500000000-HardenIntegrityIndexesAndOrderPickup`).
+- Image uploads update existing URL fields; files live in a persistent VPS volume and are served publicly from `/images`. Replaced or removed managed files are unlinked immediately if unreferenced, and orphan `.webp` files older than 24h are cleaned up automatically. No binary image column or new table.
+- Features 01-18 are implemented. Hostinger deployment is live with verified public HTTPS; automated offsite backups and a future Admin delivery-fee setting remain deferred.

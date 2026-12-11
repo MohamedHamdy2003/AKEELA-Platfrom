@@ -12,6 +12,9 @@ import {
 })
 @Index('ix_order_item_addons_item', ['rest_id', 'order_item_id', 'prod_id'])
 @Index('ix_order_item_addons_link', ['rest_id', 'prod_id', 'addon_id'])
+@Index('ix_order_item_addons_rest_addon', ['rest_id', 'addon_id'], {
+  where: 'addon_id IS NOT NULL',
+})
 @ForeignKey(
   'order_items',
   ['rest_id', 'order_item_id'],
@@ -22,6 +25,7 @@ import {
     onUpdate: 'RESTRICT',
   },
 )
+// PostgreSQL 15+ column-scoped ON DELETE SET NULL (prod_id)/(addon_id) is enforced by migration 1794700000000.
 @ForeignKey('products', ['rest_id', 'prod_id'], ['rest_id', 'prod_id'], {
   name: 'fk_order_item_addons_product',
   onDelete: 'SET NULL',

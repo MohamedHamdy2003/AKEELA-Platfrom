@@ -21,6 +21,7 @@ export function databaseOptions(
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
       statement_timeout: 10000,
+      idle_in_transaction_session_timeout: 30000,
     },
     invalidWhereValuesBehavior: { null: 'throw', undefined: 'throw' },
   };

@@ -49,16 +49,51 @@ export class ImagesCleanupService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private extractManagedFilename(url: string): string | null {
-    const marker = '/images/';
-    const index = url.lastIndexOf(marker);
-    if (index === -1) return null;
-    const candidate = basename(
-      url.slice(index + marker.length).split(/[?#]/)[0]!,
-    );
+  extractManagedFilename(url: string | null | undefined): string | null {
+    if (!url) return null;
+    const publicBase = this.config.get('PUBLIC_BASE_URL', { infer: true });
+    let remainder: string;
+    if (publicBase) {
+      const prefix = `${publicBase.replace(/\/+$/, '')}/images/`;
+      if (!url.startsWith(prefix)) return null;
+      remainder = url.slice(prefix.length);
+    } else {
+      const marker = '/images/';
+      const index = url.lastIndexOf(marker);
+      if (index === -1) return null;
+      remainder = url.slice(index + marker.length);
+    }
+    const clean = remainder.split(/[?#]/)[0]!;
+    if (clean.includes('/') || clean.includes('\\')) return null;
+    const candidate = basename(clean);
     return MANAGED_IMAGE_PATTERN.test(candidate)
       ? candidate.toLowerCase()
       : null;
+  }
+
+  async deleteManagedImageIfUnreferenced(
+    url: string | null | undefined,
+  ): Promise<boolean> {
+    const filename = this.extractManagedFilename(url);
+    if (!filename) return false;
+    try {
+      const [inCustomers, inRestaurants, inCatalog] = await Promise.all([
+        this.customers.isAvatarReferenced(filename),
+        this.restaurants.isImageReferenced(filename),
+        this.catalog.isImageReferenced(filename),
+      ]);
+      if (inCustomers || inRestaurants || inCatalog) return false;
+      const dir = this.config.get('IMAGE_STORAGE_PATH', { infer: true });
+      await unlink(join(dir, filename));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.logger.warn(
+          `Failed to delete unreferenced image ${filename}: ${String(error)}`,
+        );
+      }
+      return false;
+    }
   }
 
   async cleanupOrphans(maxAgeMs = ORPHAN_GRACE_MS): Promise<number> {

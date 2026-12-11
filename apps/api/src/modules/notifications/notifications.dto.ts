@@ -8,12 +8,31 @@ import {
   Length,
   Matches,
   MaxLength,
+  Validate,
   ValidateIf,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
 import {
   DEVICE_PLATFORMS,
   DevicePlatform,
 } from './entities/device-token.entity';
+
+const MAX_PG_BIGINT = 9223372036854775807n;
+
+@ValidatorConstraint({ name: 'pgBigInt', async: false })
+class PgBigIntValidator implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'string' || !/^[1-9]\d{0,18}$/.test(value)) {
+      return false;
+    }
+    return BigInt(value) <= MAX_PG_BIGINT;
+  }
+
+  defaultMessage(): string {
+    return 'Enter a valid user ID.';
+  }
+}
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -106,6 +125,7 @@ export class AdminSendNotificationDto {
   })
   @IsOptional()
   @Matches(/^[1-9]\d{0,18}$/, { message: 'Enter a valid user ID.' })
+  @Validate(PgBigIntValidator)
   user_id?: string;
 
   @ApiProperty({

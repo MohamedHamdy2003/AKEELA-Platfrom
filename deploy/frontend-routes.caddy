@@ -6,8 +6,15 @@ header {
 	Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	X-Content-Type-Options nosniff
 	X-Frame-Options DENY
-	Referrer-Policy "strict-origin-when-cross-origin"
+	?Referrer-Policy "strict-origin-when-cross-origin"
 	Permissions-Policy "camera=(), microphone=(), geolocation=(self)"
+}
+handle_errors {
+	@too_large expression `{err.status_code} == 413`
+	handle @too_large {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"success":false,"message":"Image must be 5MB or smaller.","error":{"code":"IMAGE_TOO_LARGE"}}` 413
+	}
 }
 handle /api/* {
 	request_body {
@@ -21,7 +28,14 @@ handle /api/* {
 	}
 }
 handle /socket.io/* {
-	reverse_proxy api:3000
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy api:3000 {
+		transport http {
+			dial_timeout 5s
+		}
+	}
 }
 handle_path /images/* {
 	root * /srv/images

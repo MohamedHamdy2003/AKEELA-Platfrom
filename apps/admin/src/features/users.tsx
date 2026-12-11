@@ -97,7 +97,14 @@ export function Users({
                   </div>
                   <p>
                     {roles[selected.role]} ·{' '}
-                    <ActivityBadge active={selected.is_active} />
+                    {selected.deleted_at ? (
+                      <ActivityBadge
+                        active={false}
+                        inactiveLabel="حساب محذوف"
+                      />
+                    ) : (
+                      <ActivityBadge active={selected.is_active} />
+                    )}
                   </p>
                   {selected.role === 'Delivery_Company' && selected.profile && (
                     <>
@@ -157,7 +164,12 @@ export function Users({
                       </Notice>
                     </>
                   )}
-                  {['Customer', 'Restaurant'].includes(selected.role) ? (
+                  {selected.deleted_at ? (
+                    <Notice>
+                      تم حذف هذا الحساب نهائيًا من قِبل صاحبه ولا يمكن تعديله أو
+                      إعادة تنشيطه.
+                    </Notice>
+                  ) : ['Customer', 'Restaurant'].includes(selected.role) ? (
                     <Confirm
                       danger={selected.is_active}
                       label={

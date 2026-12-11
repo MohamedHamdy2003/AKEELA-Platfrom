@@ -11,6 +11,7 @@ export function normalizeOtpDigits(value: string): string {
 const CODE_MESSAGES: Record<string, string> = {
   UNAUTHENTICATED: 'انتهت الجلسة. سجّل الدخول مجددًا.',
   INVALID_CREDENTIALS: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+  INVALID_CURRENT_PASSWORD: 'كلمة المرور الحالية غير صحيحة.',
   FORBIDDEN: 'لا يملك حسابك صلاحية تنفيذ هذا الإجراء.',
   WRONG_ROLE: 'هذا الحساب غير مخصص لهذه اللوحة.',
   EMAIL_NOT_VERIFIED: 'أكّد بريدك الإلكتروني قبل تسجيل الدخول.',
@@ -21,6 +22,7 @@ const CODE_MESSAGES: Record<string, string> = {
   CART_CONFLICT: 'تغيّرت السلة أثناء التنفيذ. حدّث السلة ثم حاول مجددًا.',
   CART_RESTAURANT_CONFLICT: 'أفرغ السلة قبل الطلب من مطعم آخر.',
   EMPTY_CART: 'السلة فارغة حاليًا.',
+  ACTIVE_ORDER_EXISTS: 'لا يمكن حذف الحساب لوجود طلب نشط قيد التنفيذ.',
   RESTAURANT_CLOSED: 'المطعم مغلق حاليًا خارج مواعيد العمل.',
   UNAVAILABLE: 'بعض العناصر أو الخدمات غير متاحة حاليًا.',
   DELIVERY_COMPANY_UNAVAILABLE:
@@ -35,6 +37,9 @@ const CODE_MESSAGES: Record<string, string> = {
     'استخدم صورة صالحة غير متحركة بصيغة JPEG أو PNG أو WebP بحد أقصى 16 ميجابكسل.',
   RATE_LIMITED: 'محاولات كثيرة. انتظر قليلًا قبل المحاولة مجددًا.',
   OTP_INVALID_OR_EXPIRED: 'الرمز غير صحيح أو انتهت صلاحيته. اطلب رمزًا جديدًا.',
+  REQUEST_TIMEOUT: 'استغرق الطلب وقتًا أطول من المتوقع. حاول مجددًا.',
+  SERVICE_UNAVAILABLE: 'الخدمة مشغولة مؤقتًا. حاول مجددًا بعد قليل.',
+  INTERNAL_ERROR: 'حدث خطأ غير متوقع في الخادم. حاول مجددًا.',
   NETWORK: 'تعذّر الاتصال بالخدمة. تحقق من الاتصال ثم أعد المحاولة.',
 };
 
@@ -68,6 +73,9 @@ function translateConflictMessage(raw: string): string {
       lower.includes('deactivate'))
   ) {
     return 'لا يمكن تعطيل حساب الإدارة أو شركة التوصيل.';
+  }
+  if (lower.includes('deleted account')) {
+    return 'لا يمكن تعديل أو إعادة تنشيط حساب محذوف.';
   }
   if (
     lower.includes('order status') ||
@@ -169,7 +177,10 @@ export function translateFieldReason(field: string, reason: string): string {
   if (lower.includes('cannot activate an expired offer')) {
     return 'لا يمكن تفعيل عرض منتهي الصلاحية. مدّد تاريخ نهاية العرض أولاً.';
   }
-  if (lower.includes('assign a category before activating')) {
+  if (
+    lower.includes('assign a category before activating') ||
+    lower.includes('link this product to a category before activating')
+  ) {
     return 'اربط المنتج بتصنيف أولاً قبل تفعيله.';
   }
   if (lower.includes('link this addon to at least one product')) {

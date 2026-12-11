@@ -15,11 +15,18 @@ import {
 @Index('ix_order_items_offer_order', ['offer_id', 'order_id'], {
   where: 'offer_id IS NOT NULL',
 })
+@Index('ix_order_items_order_offer', ['order_id', 'offer_id'], {
+  where: 'offer_id IS NOT NULL',
+})
+@Index('ix_order_items_rest_prod', ['rest_id', 'prod_id'], {
+  where: 'prod_id IS NOT NULL',
+})
 @ForeignKey('orders', ['rest_id', 'order_id'], ['rest_id', 'order_id'], {
   name: 'fk_order_items_order',
   onDelete: 'RESTRICT',
   onUpdate: 'RESTRICT',
 })
+// PostgreSQL 15+ column-scoped ON DELETE SET NULL (prod_id) is enforced by migration 1794700000000.
 @ForeignKey('products', ['rest_id', 'prod_id'], ['rest_id', 'prod_id'], {
   name: 'fk_order_items_product',
   onDelete: 'SET NULL',

@@ -1,3 +1,4 @@
+import { translateFieldReason } from '@akeela/portal/error-messages';
 export {
   latinDigits,
   arabicDigits,
@@ -19,5 +20,5 @@ export function arabicFieldMessages(name: string, messages: string[]) {
   if (name.includes('name')) return ['أدخل اسمًا من حرف واحد إلى ١٥٠ حرفًا.'];
   if (name.includes('address'))
     return ['أدخل عنوانًا من حرف واحد إلى ٢٠٠٠ حرف.'];
-  return ['راجع البيانات وحاول مرة أخرى.'];
+  return messages.map((reason) => translateFieldReason(name, reason));
 }

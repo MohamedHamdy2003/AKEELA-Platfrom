@@ -65,7 +65,7 @@ Implemented API contracts, in the same order as `AKEELA-Features.md`. All routes
 | HTTP | Example code | Meaning |
 |---|---|---|
 | 400 | `OTP_INVALID_OR_EXPIRED` | Code is wrong, used, expired, or locked after too many attempts. |
-| 401 | `UNAUTHENTICATED` | Missing, invalid, expired, or revoked credentials. |
+| 401 | `UNAUTHENTICATED` / `INVALID_CURRENT_PASSWORD` | Missing, invalid, expired, or revoked credentials; `INVALID_CURRENT_PASSWORD` is returned on `PATCH /me/password` without ending the active session. |
 | 403 | `EMAIL_NOT_VERIFIED` / `FORBIDDEN` | Unverified email, inactive account, or missing role access. |
 | 403 | `DELIVERY_COMPANY_INACTIVE` | Company service is inactive. |
 | 403 | `RESTAURANT_NOT_ACTIVE` | Restaurant activation is Pending or Suspended; management is blocked. |
@@ -79,8 +79,11 @@ Implemented API contracts, in the same order as `AKEELA-Features.md`. All routes
 | 409 | `ORDER_CONFLICT` | Concurrent order changes could not finish; refresh and retry. |
 | 409 | `DRIVER_REQUIRED` / `DRIVER_UNAVAILABLE` | Assign or reactivate an owned driver before proceeding. |
 | 409 | `DELIVERY_COMPANY_UNAVAILABLE` | Automatic assignment failed; order remains Pending. |
-| 422 | `VALIDATION_ERROR` | Invalid request fields. |
+| 409 | `ACTIVE_ORDER_EXISTS` | Customer account deletion blocked while an active order (`Pending`, `Accepted`, or `Picked_Up`) exists. |
+| 413 | `IMAGE_TOO_LARGE` | Uploaded image exceeds the 5 MiB limit (5,242,880 bytes). |
+| 422 | `VALIDATION_ERROR` / `INVALID_IMAGE` | Invalid request fields or invalid/animated/oversized-dimension image file. |
 | 429 | `RATE_LIMITED` | Too many attempts; response includes a `Retry-After` header. |
+| 503 | `NOT_READY` / `SERVICE_UNAVAILABLE` | Database unavailable on `/health/ready`, or server temporarily at crypto/image concurrency capacity. |
 
 ## 01. Authentication and My Profile
 
@@ -96,9 +99,10 @@ Implemented API contracts, in the same order as `AKEELA-Features.md`. All routes
 | POST | `/auth/forgot-password` | Request a password-reset OTP by email. | Body: `{"email":"ahmed@example.com"}` | `200` · Message |
 | POST | `/auth/reset-password` | Check email and reset OTP, save the new password hash, consume the code, and revoke all sessions. | Body: `{"email":"ahmed@example.com","otp":"123456","new_password":"NewExamplePassword!2026"}` | `200` · Message |
 | GET | `/me` | Return shared account data and the matching role profile. | No body | `200` · User |
-| PATCH | `/me` | Update allowed profile fields, including full name, phone, and customer avatar. | Body: `{"full_name":"Ahmed Ali","phone":"+201000000001","cus_avatar_url":"https://example.com/avatar.jpg"}` | `200` · User |
+| PATCH | `/me` | Update allowed account fields (`full_name` and `phone`). | Body: `{"full_name":"Ahmed Ali","phone":"+201000000001"}` | `200` · User |
 | PATCH | `/me/password` | Check the current password, save the new password hash, and revoke all sessions. | Body: `{"current_password":"ExamplePassword!2026","new_password":"NewExamplePassword!2026"}` | `200` · Message |
 | DELETE | `/me` | Permanently delete the signed-in Customer account after confirming the current password. | Body: `{"password":"ExamplePassword!2026"}` | `200` · Message |
+| POST | `/auth/delete-account` | Permanently delete a Customer account using email and password credentials without a session token (supports unverified accounts). | Body: `{"email":"ahmed@example.com","password":"ExamplePassword!2026"}` | `200` · Message |
 
 Customer and restaurant registration return unverified accounts without tokens. Restaurant registration also returns a Pending profile; after email verification the owner may log in to view activation status, while management stays blocked until Admin activation. Verify-email returns `Message`; login then returns `Login`. Forgot-password and resend use: `"If this account is eligible, an email has been sent."` Password change/reset returns a message and requires login again. Approved defaults are access JWT 900 seconds, refresh session 2592000 seconds, and OTP 600 seconds with 5 attempts and 60-second resend cooldown. Remaining refresh lifetime may be lower in responses. Passwords are 8–128 characters with at least one letter and one digit; phone is in international + format.
 
@@ -300,6 +304,7 @@ The JSON blocks below are the `data` value inside the success envelope. Repeated
   "role": "Customer",
   "is_active": true,
   "email_verified_at": "2026-11-12T12:00:00.000+02:00",
+  "deleted_at": null,
   "profile": {
     "user_id": "1",
     "profile_role": "Customer",
@@ -325,6 +330,7 @@ For Restaurant users, `profile` contains `RestaurantProfile` plus `user_id` and 
   "role": "Customer",
   "is_active": true,
   "email_verified_at": null,
+  "deleted_at": null,
   "profile": {
     "user_id": "1",
     "profile_role": "Customer",
@@ -361,6 +367,7 @@ For Restaurant users, `profile` contains `RestaurantProfile` plus `user_id` and 
     "role": "Customer",
     "is_active": true,
     "email_verified_at": "2026-11-12T12:00:00.000+02:00",
+    "deleted_at": null,
     "profile": {
       "user_id": "1",
       "profile_role": "Customer",
@@ -1156,6 +1163,7 @@ Order names, prices, address, fee, and item/addon totals are saved checkout valu
   "role": "Restaurant",
   "is_active": true,
   "email_verified_at": null,
+  "deleted_at": null,
   "profile": {
     "rest_id": "10",
     "rest_title": "AKEELA Kitchen",
@@ -1225,10 +1233,11 @@ Order names, prices, address, fee, and item/addon totals are saved checkout valu
 
 | Method | Route | Purpose | Request | Response |
 |---|---|---|---|---|
-| PUT | `/customer/avatar` | Upload Customer avatar. | Multipart: `file` | `200` · ImageUpload |
+| PUT | `/customer/avatar` | Upload or replace Customer avatar. | Multipart: `file` | `200` · ImageUpload |
 | PUT | `/restaurant/profile/image` | Upload restaurant image. | Multipart: `file` | `200` · ImageUpload |
 | PUT | `/restaurant/products/{prod_id}/image` | Upload product image. | Multipart: `file` | `200` · ImageUpload |
 | PUT | `/restaurant/offers/{offer_id}/image` | Upload offer image. | Multipart: `file` | `200` · ImageUpload |
+| DELETE | `/customer/avatar` | Remove Customer avatar and clear `cus_avatar_url` to `null`. | No body | `200` · Message |
 
 ### ImageUpload
 

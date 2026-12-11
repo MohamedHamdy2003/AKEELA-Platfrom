@@ -9,23 +9,61 @@ import {
   AddressResponse,
 } from './customers.dto';
 import { ApiError } from '../../common/http/api-error';
+import { UsersService } from '../users/users.service';
 
 @Injectable()
 export class CustomersService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly users: UsersService,
+  ) {}
 
-  async lockForCart(userId: string, manager: EntityManager): Promise<void> {
+  async lockForCart(
+    userId: string,
+    manager: EntityManager,
+    options?: { allowUnverified?: boolean },
+  ): Promise<void> {
+    // Always lock users before customer_profiles (matching AuthService.deleteMe lock order)
+    // and re-verify account activity/deletion inside the transaction.
+    const account = await this.users.byId(userId, manager, 'share');
+    if (
+      !account ||
+      account.role !== 'Customer' ||
+      !account.is_active ||
+      account.deleted_at !== null ||
+      (!options?.allowUnverified && !account.email_verified_at)
+    ) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'An active verified customer account is required.',
+      );
+    }
     const customer = await manager
       .getRepository(CustomerProfile)
       .createQueryBuilder('c')
       .where('c.user_id = :userId', { userId })
-      .setLock('pessimistic_write')
+      .setLock('for_no_key_update')
       .getOne();
     if (!customer)
       throw new ApiError(403, 'FORBIDDEN', 'Customer access required.');
   }
 
   async assertExists(userId: string, manager: EntityManager): Promise<void> {
+    const account = await this.users.byId(userId, manager);
+    if (
+      !account ||
+      account.role !== 'Customer' ||
+      !account.is_active ||
+      account.deleted_at !== null ||
+      !account.email_verified_at
+    ) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'An active verified customer account is required.',
+      );
+    }
     const exists = await manager
       .getRepository(CustomerProfile)
       .existsBy({ user_id: userId });
@@ -78,10 +116,32 @@ export class CustomersService {
     userId: string,
     url: string | null,
     manager: EntityManager,
-  ): Promise<void> {
-    await manager
+  ): Promise<string | null> {
+    const repo = manager.getRepository(CustomerProfile);
+    const current = await repo
+      .createQueryBuilder('c')
+      .where('c.user_id = :userId', { userId })
+      .setLock('for_no_key_update')
+      .getOne();
+    if (!current)
+      throw new ApiError(403, 'FORBIDDEN', 'Customer access required.');
+    const previousUrl = current.cus_avatar_url ?? null;
+    await repo.update({ user_id: userId }, { cus_avatar_url: url });
+    return previousUrl;
+  }
+
+  async isAvatarReferenced(filename: string): Promise<boolean> {
+    const rows = (await this.dataSource
       .getRepository(CustomerProfile)
-      .update({ user_id: userId }, { cus_avatar_url: url });
+      .createQueryBuilder('c')
+      .select('1', 'found')
+      .where('c.cus_avatar_url IS NOT NULL')
+      .andWhere('LOWER(c.cus_avatar_url) LIKE :suffix', {
+        suffix: `%/images/${filename.toLowerCase()}%`,
+      })
+      .limit(1)
+      .getRawMany()) as unknown[];
+    return rows.length > 0;
   }
 
   async referencedAvatarUrls(): Promise<string[]> {
@@ -233,17 +293,20 @@ export class CustomersService {
   }
 
   async deleteAddress(userId: string, addressId: string): Promise<void> {
-    if (!/^\d+$/.test(addressId)) {
+    if (!/^[1-9]\d{0,18}$/.test(addressId)) {
       throw new ApiError(404, 'NOT_FOUND', 'Address not found.');
     }
 
-    const result = await this.dataSource
-      .getRepository(CustomerAddress)
-      .delete({ address_id: addressId, user_id: userId });
+    await this.dataSource.transaction(async (manager) => {
+      await this.lockForCart(userId, manager);
+      const result = await manager
+        .getRepository(CustomerAddress)
+        .delete({ address_id: addressId, user_id: userId });
 
-    if (!result.affected) {
-      throw new ApiError(404, 'NOT_FOUND', 'Address not found.');
-    }
+      if (!result.affected) {
+        throw new ApiError(404, 'NOT_FOUND', 'Address not found.');
+      }
+    });
   }
 
   async deleteAllAddresses(

@@ -20,11 +20,18 @@ export type BatchProfileResolver = (
   accounts: Account[],
   manager?: EntityManager,
 ) => Promise<Map<string, unknown>>;
+export type SessionRevoker = (
+  userId: string,
+  manager: EntityManager,
+) => Promise<void>;
+export type UserRevokedHook = (userId: string) => void;
 
 @Injectable()
 export class UsersService {
   private profileResolver?: ProfileResolver;
   private batchProfileResolver?: BatchProfileResolver;
+  private sessionRevoker?: SessionRevoker;
+  private userRevokedHook?: UserRevokedHook;
 
   constructor(private readonly dataSource: DataSource) {}
 
@@ -34,6 +41,14 @@ export class UsersService {
 
   registerBatchProfileResolver(resolver: BatchProfileResolver): void {
     this.batchProfileResolver = resolver;
+  }
+
+  registerSessionRevoker(revoker: SessionRevoker): void {
+    this.sessionRevoker = revoker;
+  }
+
+  registerUserRevokedHook(hook: UserRevokedHook): void {
+    this.userRevokedHook = hook;
   }
 
   async resolveProfile(
@@ -78,6 +93,7 @@ export class UsersService {
       role: account.role,
       is_active: account.is_active,
       email_verified_at: account.email_verified_at,
+      deleted_at: account.deleted_at ?? null,
       profile: profile ?? null,
       created_at: account.created_at,
       updated_at: account.updated_at,
@@ -90,7 +106,7 @@ export class UsersService {
       .createQueryBuilder('u')
       .select(['u.user_id'])
       .where(
-        'u.role = :role AND u.is_active = true AND u.email_verified_at IS NOT NULL',
+        'u.role = :role AND u.is_active = true AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL',
         { role },
       )
       .getMany();
@@ -118,7 +134,7 @@ export class UsersService {
   async byId(
     id: string,
     manager = this.dataSource.manager,
-    lock = false,
+    lock: boolean | 'share' | 'no_key_update' = false,
     includePassword = false,
   ): Promise<Account | null> {
     const query = manager
@@ -126,7 +142,9 @@ export class UsersService {
       .createQueryBuilder('u')
       .where('u.user_id = :id', { id });
     if (includePassword) query.addSelect('u.password_hash');
-    if (lock) query.setLock('pessimistic_write');
+    if (lock === true) query.setLock('pessimistic_write');
+    else if (lock === 'share') query.setLock('pessimistic_read');
+    else if (lock === 'no_key_update') query.setLock('for_no_key_update');
     return query.getOne();
   }
 
@@ -288,7 +306,9 @@ export class UsersService {
     const qb = manager
       .getRepository(User)
       .createQueryBuilder('u')
-      .orderBy('u.created_at', 'DESC');
+      .where('u.deleted_at IS NULL')
+      .orderBy('u.created_at', 'DESC')
+      .addOrderBy('u.user_id', 'DESC');
     if (filters.role !== undefined) {
       qb.andWhere('u.role = :role', { role: filters.role });
     }
@@ -342,8 +362,14 @@ export class UsersService {
         );
       }
       await this.update(userId, { is_active }, manager);
+      if (!is_active && this.sessionRevoker) {
+        await this.sessionRevoker(userId, manager);
+      }
       return (await this.byId(userId, manager))!;
     });
+    if (!is_active) {
+      this.userRevokedHook?.(userId);
+    }
     const profile = await this.resolveProfile(account);
     return this.safeUser(account, profile);
   }

@@ -315,11 +315,13 @@ export function Failure({
   );
 }
 export function Badge({ status }: { status: OrderStatus }) {
+  const description = statusDescriptions[status] ?? statuses[status];
   return (
     <span
       className={`badge status-${status}`}
       tabIndex={0}
-      data-tooltip={statusDescriptions[status] ?? statuses[status]}
+      title={description}
+      data-tooltip={description}
     >
       {status === 'Delivered' ? (
         <svg
@@ -497,6 +499,9 @@ export function PageHeading({
     </div>
   );
 }
+let openDialogCount = 0;
+let savedBodyOverflow = '';
+
 export function Dialog({
   title,
   titleBadge,
@@ -515,15 +520,25 @@ export function Dialog({
   const exiting = useExiting();
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    const previousOverflow = document.body.style.overflow;
+    let locked = false;
     if (exiting) {
       dialog.close();
     } else {
       if (!dialog.open) dialog.showModal();
+      if (openDialogCount === 0) {
+        savedBodyOverflow = document.body.style.overflow;
+      }
+      openDialogCount += 1;
+      locked = true;
       document.body.style.overflow = 'hidden';
     }
     return () => {
-      document.body.style.overflow = previousOverflow;
+      if (locked) {
+        openDialogCount = Math.max(0, openDialogCount - 1);
+        if (openDialogCount === 0) {
+          document.body.style.overflow = savedBodyOverflow;
+        }
+      }
       dialog.close();
     };
   }, [exiting]);

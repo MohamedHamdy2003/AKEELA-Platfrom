@@ -187,7 +187,7 @@ export function DeliveryTrendChart({
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="del-svg"
-            role="img"
+            role="group"
             aria-label={
               metric === 'fees'
                 ? 'رسم بياني لرسوم التوصيل اليومية'
@@ -237,6 +237,12 @@ export function DeliveryTrendChart({
                 onFocus={() => setActiveIndex(0)}
                 onBlur={() => setActiveIndex(null)}
                 onClick={() => setActiveIndex((cur) => (cur === 0 ? null : 0))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setActiveIndex((cur) => (cur === 0 ? null : 0));
+                  }
+                }}
               />
             ) : (
               <>
@@ -288,6 +294,14 @@ export function DeliveryTrendChart({
                         cur === pt.index ? null : pt.index,
                       )
                     }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setActiveIndex((cur) =>
+                          cur === pt.index ? null : pt.index,
+                        );
+                      }
+                    }}
                   />
                   {(isActive || points.length <= 14) && (
                     <circle
@@ -383,7 +397,7 @@ export function DeliveryStatusDonut({
           <svg
             viewBox="0 0 160 160"
             className="del-donut-svg"
-            role="img"
+            role="group"
             aria-label="توزيع حالات التوصيل"
           >
             <circle
@@ -542,7 +556,7 @@ export function DeliveryPeakHoursChart({
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="del-svg"
-          role="img"
+          role="group"
           aria-label="رسم بياني لساعات ذروة التوصيل على مدار 24 ساعة"
         >
           <line
@@ -586,6 +600,14 @@ export function DeliveryPeakHoursChart({
                     cur === point.hour ? null : point.hour,
                   )
                 }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setHoveredHour((cur) =>
+                      cur === point.hour ? null : point.hour,
+                    );
+                  }
+                }}
                 className="del-hit"
               >
                 <rect

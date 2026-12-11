@@ -98,6 +98,7 @@ test('database options prevent automatic schema changes and unsafe TLS', () => {
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,
     statement_timeout: 10000,
+    idle_in_transaction_session_timeout: 30000,
   });
 });
 

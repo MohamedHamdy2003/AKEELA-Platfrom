@@ -62,6 +62,13 @@ export class CartService {
       } catch (error) {
         const code = (error as { driverError?: { code?: string } }).driverError
           ?.code;
+        if (code === '23503') {
+          throw new ApiError(
+            409,
+            'UNAVAILABLE',
+            'Some selected items or addons are no longer available. Refresh your cart.',
+          );
+        }
         if (!['40001', '40P01', '23505'].includes(code ?? '')) throw error;
         if (attempt >= 2)
           throw new ApiError(
@@ -96,6 +103,15 @@ export class CartService {
       where: { cart_id: cart.cart_id },
       order: { cart_item_id: 'ASC' },
     });
+    if (rows.length === 0) {
+      if (lock) {
+        await manager.getRepository(Cart).delete({ cart_id: cart.cart_id });
+      }
+      return {
+        view: { ...EMPTY_CART_VIEW, items: [] },
+        status: null,
+      };
+    }
     const rowIds = rows.map((row) => row.cart_item_id);
     const allChoices = rowIds.length
       ? await manager.getRepository(CartItemAddon).find({
@@ -413,7 +429,9 @@ export class CartService {
       if (input.notes !== undefined)
         row.notes = normalizeItemNotes(input.notes);
       await m.getRepository(CartItem).save(row);
-      await this.saveAddons(row, addons, m);
+      if (input.addons !== undefined) {
+        await this.saveAddons(row, addons, m);
+      }
       await this.touch(cart, m);
       const view = await this.snapshot(userId, m);
       amount(moneyCents(view.subtotal));
@@ -425,6 +443,33 @@ export class CartService {
   }
   async clearInTransaction(userId: string, m: EntityManager) {
     await m.getRepository(Cart).delete({ customer_id: userId });
+  }
+  async removeCartItemsUsingAddon(
+    restId: string,
+    addonId: string,
+    m: EntityManager,
+  ): Promise<void> {
+    const affected = (await m.query(
+      `DELETE FROM cart_items ci
+       WHERE ci.cart_item_id IN (
+         SELECT DISTINCT cia.cart_item_id
+         FROM cart_item_addons cia
+         WHERE cia.rest_id = $1 AND cia.addon_id = $2
+       )
+       RETURNING ci.cart_id`,
+      [restId, addonId],
+    )) as Array<{ cart_id: string }>;
+    const cartIds = [...new Set(affected.map((row) => row.cart_id))];
+    if (cartIds.length) {
+      await m.query(
+        `DELETE FROM carts c
+         WHERE c.cart_id = ANY($1::bigint[])
+           AND NOT EXISTS (
+             SELECT 1 FROM cart_items ci WHERE ci.cart_id = c.cart_id
+           )`,
+        [cartIds],
+      );
+    }
   }
   async clear(userId: string) {
     return this.transaction(userId, async (m) => {

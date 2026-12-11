@@ -24,11 +24,16 @@ export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
   onDelete: 'CASCADE',
   onUpdate: 'RESTRICT',
 })
-@ForeignKey('auth_sessions', ['session_id'], ['session_id'], {
-  name: 'fk_device_tokens_session',
-  onDelete: 'CASCADE',
-  onUpdate: 'RESTRICT',
-})
+@ForeignKey(
+  'auth_sessions',
+  ['user_id', 'session_id'],
+  ['user_id', 'session_id'],
+  {
+    name: 'fk_device_tokens_session',
+    onDelete: 'CASCADE',
+    onUpdate: 'RESTRICT',
+  },
+)
 @Check('ck_device_tokens_platform', "platform IN ('android', 'ios', 'web')")
 export class DeviceToken {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })

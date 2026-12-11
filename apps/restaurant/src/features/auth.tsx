@@ -4,7 +4,10 @@ import logo from '@akeela/brand/logo.png';
 import logoWebp from '@akeela/brand/logo.webp';
 import botanical from '@akeela/brand/botanical.png';
 import botanicalWebp from '@akeela/brand/botanical.webp';
-import { normalizeOtpDigits } from '@akeela/portal/error-messages';
+import {
+  normalizeOtpDigits,
+  translateFieldReason,
+} from '@akeela/portal/error-messages';
 import { api, ApiError } from '../lib/api';
 import type { User } from '../lib/models';
 import { useDeviceLocation } from '../lib/use-device-location';
@@ -76,7 +79,11 @@ export function Auth({
     error.code === 'CONFLICT' &&
     error.message === 'An account with this email or phone already exists.';
   const fieldError = (name: string) =>
-    error instanceof ApiError ? error.fields[name]?.join(' ') : undefined;
+    error instanceof ApiError
+      ? error.fields[name]
+          ?.map((reason) => translateFieldReason(name, reason))
+          .join(' ')
+      : undefined;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;

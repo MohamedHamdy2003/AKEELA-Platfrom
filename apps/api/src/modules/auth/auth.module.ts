@@ -10,6 +10,7 @@ import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { DeliveryModule } from '../delivery/delivery.module';
 import { CartModule } from '../cart/cart.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { ImagesModule } from '../images/images.module';
 import { AuthService } from './auth.service';
 import { AuthCryptoService } from './auth-crypto.service';
 import { AuthCleanupService } from './auth-cleanup.service';
@@ -30,6 +31,7 @@ import { AdminUsersAuthController } from './admin-users-auth.controller';
     DeliveryModule,
     CartModule,
     NotificationsModule,
+    ImagesModule,
     JwtModule.register({}),
   ],
   controllers: [AuthController, MeController, AdminUsersAuthController],
@@ -68,6 +70,9 @@ export class AuthModule implements OnModuleInit {
     );
     this.users.registerBatchProfileResolver((accounts, manager) =>
       this.auth.getProfilesFor(accounts, manager),
+    );
+    this.users.registerSessionRevoker((userId, manager) =>
+      this.auth.revokeUserSessionsInTransaction(userId, manager),
     );
   }
 }

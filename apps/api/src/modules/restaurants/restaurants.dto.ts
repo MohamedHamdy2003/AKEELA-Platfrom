@@ -126,7 +126,7 @@ export class UpdateRestaurantProfileDto {
   @ApiProperty({
     type: 'string',
     description:
-      'Closing time in Africa/Cairo, 24-hour HH:mm:ss. Closing earlier than opening means overnight service.',
+      'Closing time in Africa/Cairo, 24-hour HH:mm:ss. Must differ from opens_at; closing earlier than opening means overnight service.',
     example: '02:00:00',
     required: false,
   })

@@ -89,8 +89,8 @@
 
 ## Images and Deployment Status
 
-- Customer: upload an avatar. Active restaurant owner: upload restaurant, product and offer images. The API saves a public image URL.
-- Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger with verified public HTTPS. See [STATUS](docs/STATUS.md). Backup automation and the future Admin delivery-fee API remain deferred.
+- Customer: upload/replace an avatar (`PUT /customer/avatar`) or remove it (`DELETE /customer/avatar`). Active restaurant owner: upload restaurant, product and offer images. The API saves a public image URL and cleans up unreferenced replaced/removed files.
+- Features 01-18 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger with verified public HTTPS. See [STATUS](docs/STATUS.md). Automated offsite backups and the future Admin delivery-fee API remain deferred (pre-migration backups are captured on VPS before each deploy).
 
 ## Realtime — All Roles
 

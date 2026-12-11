@@ -11,6 +11,7 @@ import { AnalyticsRange } from './orders.dto';
 import {
   addDaysIso,
   AnalyticsCache,
+  cairoDateIso,
   resolveCairoAnalyticsWindow,
 } from './analytics-cache';
 
@@ -51,13 +52,15 @@ export class AdminAnalyticsService {
 
   async overview(actor: AuthActor, range: AnalyticsRange = '30d') {
     await this.assertActiveAdmin(actor);
-    return this.cache.getOrLoad(`admin:${range}`, () =>
+    const dayKey = range === 'all' ? 'all' : cairoDateIso();
+    return this.cache.getOrLoad(`admin:${range}:${dayKey}`, () =>
       this.computeOverview(range),
     );
   }
 
   private async computeOverview(range: AnalyticsRange) {
     const window = await resolveCairoAnalyticsWindow(this.db, range);
+    const until = window.until ?? null;
     const ordersRepo = this.db.getRepository(Order);
 
     const kpiQuery = (start: Date | null, end: Date | null) => {
@@ -81,15 +84,15 @@ export class AdminAnalyticsService {
           'failed_orders',
         )
         .addSelect(
-          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'delivered_gmv',
         )
         .addSelect(
-          "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'delivery_fees_total',
         )
         .addSelect(
-          "COALESCE(ROUND(AVG(o.total_price) FILTER (WHERE o.status = 'Delivered'), 2), 0)::numeric(14,2)",
+          "COALESCE(ROUND(AVG(o.total_price) FILTER (WHERE o.status = 'Delivered'), 2), 0)::numeric(18,2)",
           'avg_order_value',
         );
       if (start) qb.andWhere('o.created_at >= :start', { start });
@@ -112,7 +115,10 @@ export class AdminAnalyticsService {
       .addSelect('COUNT(*)::int', 'count')
       .groupBy('o.status');
     if (window.since) {
-      statusQb.where('o.created_at >= :since', { since: window.since });
+      statusQb.andWhere('o.created_at >= :since', { since: window.since });
+    }
+    if (until) {
+      statusQb.andWhere('o.created_at < :until', { until });
     }
 
     const dailyQb = ordersRepo
@@ -127,7 +133,7 @@ export class AdminAnalyticsService {
         'delivered',
       )
       .addSelect(
-        "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'gmv',
       )
       .groupBy(
@@ -135,10 +141,13 @@ export class AdminAnalyticsService {
       );
     if (window.since) {
       dailyQb
-        .where('o.created_at >= :since', { since: window.since })
+        .andWhere('o.created_at >= :since', { since: window.since })
         .orderBy('date', 'ASC');
     } else {
       dailyQb.orderBy('date', 'DESC').limit(90);
+    }
+    if (until) {
+      dailyQb.andWhere('o.created_at < :until', { until });
     }
 
     const hoursQb = ordersRepo
@@ -152,50 +161,62 @@ export class AdminAnalyticsService {
         "EXTRACT(HOUR FROM (o.created_at AT TIME ZONE 'Africa/Cairo'))::int",
       );
     if (window.since) {
-      hoursQb.where('o.created_at >= :since', { since: window.since });
+      hoursQb.andWhere('o.created_at >= :since', { since: window.since });
+    }
+    if (until) {
+      hoursQb.andWhere('o.created_at < :until', { until });
     }
 
-    const restBaseSelect = () => {
-      const qb = ordersRepo
-        .createQueryBuilder('o')
-        .select('o.rest_id', 'rest_id')
-        .addSelect('COUNT(*)::int', 'total_orders')
-        .addSelect(
-          "COUNT(*) FILTER (WHERE o.status = 'Delivered')::int",
-          'delivered_orders',
-        )
-        .addSelect(
-          "COUNT(*) FILTER (WHERE o.status = 'Rejected')::int",
-          'rejected_orders',
-        )
-        .addSelect(
-          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
-          'gmv',
-        )
-        .groupBy('o.rest_id');
+    const restLeaderboardQuery = async () => {
+      const params: unknown[] = [];
+      const clauses: string[] = [];
       if (window.since) {
-        qb.where('o.created_at >= :since', { since: window.since });
+        params.push(window.since);
+        clauses.push(`o.created_at >= $${params.length}`);
       }
-      return qb;
+      if (until) {
+        params.push(until);
+        clauses.push(`o.created_at < $${params.length}`);
+      }
+      const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      return this.db.query<
+        Array<{
+          bucket: 'top' | 'attention';
+          rest_id: string;
+          total_orders: number;
+          delivered_orders: number;
+          rejected_orders: number;
+          gmv: string;
+        }>
+      >(
+        `WITH rest_stats AS (
+          SELECT
+            o.rest_id,
+            COUNT(*)::int AS total_orders,
+            COUNT(*) FILTER (WHERE o.status = 'Delivered')::int AS delivered_orders,
+            COUNT(*) FILTER (WHERE o.status = 'Rejected')::int AS rejected_orders,
+            COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2) AS gmv
+          FROM orders o
+          ${whereSql}
+          GROUP BY o.rest_id
+        )
+        (
+          SELECT 'top'::text AS bucket, rest_id, total_orders, delivered_orders, rejected_orders, gmv
+          FROM rest_stats
+          ORDER BY gmv DESC, delivered_orders DESC, total_orders DESC, rest_id DESC
+          LIMIT 5
+        )
+        UNION ALL
+        (
+          SELECT 'attention'::text AS bucket, rest_id, total_orders, delivered_orders, rejected_orders, gmv
+          FROM rest_stats
+          WHERE rejected_orders > 0
+          ORDER BY (rejected_orders::float / NULLIF(total_orders, 0)) DESC, rejected_orders DESC, rest_id DESC
+          LIMIT 5
+        )`,
+        params,
+      );
     };
-
-    const topRestaurantsQb = restBaseSelect()
-      .orderBy(
-        "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)",
-        'DESC',
-      )
-      .addOrderBy("COUNT(*) FILTER (WHERE o.status = 'Delivered')", 'DESC')
-      .addOrderBy('COUNT(*)', 'DESC')
-      .limit(5);
-
-    const attentionRestaurantsQb = restBaseSelect()
-      .having("COUNT(*) FILTER (WHERE o.status = 'Rejected') > 0")
-      .orderBy(
-        "(COUNT(*) FILTER (WHERE o.status = 'Rejected')::float / NULLIF(COUNT(*), 0))",
-        'DESC',
-      )
-      .addOrderBy("COUNT(*) FILTER (WHERE o.status = 'Rejected')", 'DESC')
-      .limit(5);
 
     const topItemsQb = this.db
       .getRepository(OrderItem)
@@ -203,16 +224,22 @@ export class AdminAnalyticsService {
       .innerJoin(Order, 'o', 'o.order_id = oi.order_id')
       .select('oi.rest_id', 'rest_id')
       .addSelect('oi.item_name', 'item_name')
-      .addSelect('COALESCE(SUM(oi.quantity), 0)::int', 'units_sold')
-      .addSelect('COALESCE(SUM(oi.subtotal), 0)::numeric(14,2)', 'revenue')
+      .addSelect('COALESCE(SUM(oi.quantity), 0)::bigint', 'units_sold')
+      .addSelect('COALESCE(SUM(oi.subtotal), 0)::numeric(18,2)', 'revenue')
       .where("o.status = 'Delivered'")
       .groupBy('oi.rest_id')
+      .addGroupBy(
+        "CASE WHEN oi.offer_id IS NOT NULL THEN 'offer' ELSE 'product' END",
+      )
       .addGroupBy('oi.item_name')
       .orderBy('SUM(oi.subtotal)', 'DESC')
       .addOrderBy('SUM(oi.quantity)', 'DESC')
       .limit(6);
     if (window.since) {
       topItemsQb.andWhere('o.created_at >= :since', { since: window.since });
+    }
+    if (until) {
+      topItemsQb.andWhere('o.created_at < :until', { until });
     }
 
     const stalePendingCutoff = new Date(Date.now() - 15 * 60 * 1000);
@@ -234,7 +261,7 @@ export class AdminAnalyticsService {
 
     // Run in bounded batches of <= 4 concurrent queries so analytics never starve the DB pool.
     const [currentRow, prevRow, statusRows, rawDailyRows] = await Promise.all([
-      kpiQuery(window.since, null),
+      kpiQuery(window.since, until),
       window.since && window.prevSince
         ? kpiQuery(window.prevSince, window.since)
         : Promise.resolve(null),
@@ -247,30 +274,21 @@ export class AdminAnalyticsService {
       }>(),
     ]);
 
-    const [hourRows, topRestRows, attentionRestRows, itemRows] =
-      await Promise.all([
-        hoursQb.getRawMany<{ hour: number; orders: number }>(),
-        topRestaurantsQb.getRawMany<{
-          rest_id: string;
-          total_orders: number;
-          delivered_orders: number;
-          rejected_orders: number;
-          gmv: string;
-        }>(),
-        attentionRestaurantsQb.getRawMany<{
-          rest_id: string;
-          total_orders: number;
-          delivered_orders: number;
-          rejected_orders: number;
-          gmv: string;
-        }>(),
-        topItemsQb.getRawMany<{
-          rest_id: string;
-          item_name: string;
-          units_sold: number;
-          revenue: string;
-        }>(),
-      ]);
+    const [hourRows, restLeaderboardRows, itemRows] = await Promise.all([
+      hoursQb.getRawMany<{ hour: number; orders: number }>(),
+      restLeaderboardQuery(),
+      topItemsQb.getRawMany<{
+        rest_id: string;
+        item_name: string;
+        units_sold: string | number;
+        revenue: string;
+      }>(),
+    ]);
+
+    const topRestRows = restLeaderboardRows.filter((r) => r.bucket === 'top');
+    const attentionRestRows = restLeaderboardRows.filter(
+      (r) => r.bucket === 'attention',
+    );
 
     const [staleRow, userSummary, restActivation, driverSummary] =
       await Promise.all([

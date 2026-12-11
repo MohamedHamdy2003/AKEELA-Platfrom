@@ -124,10 +124,9 @@ export function Failure({
   error: unknown;
   retry?: () => void;
 }) {
-  const messages = useContext(FieldMessagesContext);
   return (
     <Notice error>
-      {messages('', [errorMessage(error)]).join(' ')}{' '}
+      {errorMessage(error)}{' '}
       {retry && (
         <button className="text-button" onClick={retry}>
           إعادة المحاولة
@@ -141,6 +140,49 @@ export const FieldMessagesContext = createContext<
 >((name, messages) =>
   messages.map((reason) => translateFieldReason(name, reason)),
 );
+const FORM_CONTROL_TAGS = new Set(['input', 'select', 'textarea']);
+function enhanceFieldControl(
+  nodes: ReactNode,
+  controlId: string,
+  hasError: boolean,
+  errorId: string,
+  state: { foundId: string | null },
+  depth = 0,
+): ReactNode {
+  return Children.map(nodes, (child) => {
+    if (!isValidElement(child)) return child;
+    const tag = typeof child.type === 'string' ? child.type : '';
+    const props = child.props as HTMLAttributes<HTMLElement> & {
+      id?: string;
+      children?: ReactNode;
+    };
+    if (FORM_CONTROL_TAGS.has(tag) && !state.foundId) {
+      const resolvedId = props.id || controlId;
+      state.foundId = resolvedId;
+      return cloneElement(child as ReactElement<HTMLAttributes<HTMLElement>>, {
+        id: resolvedId,
+        'aria-invalid': hasError ? true : props['aria-invalid'],
+        'aria-describedby': hasError ? errorId : props['aria-describedby'],
+      });
+    }
+    if (depth < 2 && props.children !== undefined && !state.foundId) {
+      const updated = enhanceFieldControl(
+        props.children,
+        controlId,
+        hasError,
+        errorId,
+        state,
+        depth + 1,
+      );
+      return cloneElement(
+        child as ReactElement<{ children?: ReactNode }>,
+        undefined,
+        updated,
+      );
+    }
+    return child;
+  });
+}
 export function Field({
   label,
   name,
@@ -153,28 +195,36 @@ export function Field({
   children: ReactNode;
 }) {
   const id = useId();
+  const controlId = id + '-control';
   const errorId = id + '-error';
   const hasError = Boolean(name && errors?.[name]?.length);
   const messages = useContext(FieldMessagesContext);
+  const state: { foundId: string | null } = { foundId: null };
+  const enhanced = enhanceFieldControl(
+    children,
+    controlId,
+    hasError,
+    errorId,
+    state,
+  );
   return (
-    <label className="field">
-      <span id={id}>{label}</span>
-      {Children.map(children, (child) =>
-        isValidElement(child) &&
-        ['input', 'select', 'textarea'].includes(String(child.type))
-          ? cloneElement(child as ReactElement<HTMLAttributes<HTMLElement>>, {
-              'aria-labelledby': id,
-              'aria-invalid': hasError ? true : undefined,
-              'aria-describedby': hasError ? errorId : undefined,
-            })
-          : child,
+    <div className="field">
+      {state.foundId ? (
+        <label className="field-label" id={id} htmlFor={state.foundId}>
+          {label}
+        </label>
+      ) : (
+        <span className="field-label" id={id}>
+          {label}
+        </span>
       )}
+      {enhanced}
       {hasError && (
         <small id={errorId} className="field-error">
           {messages(name!, errors![name!]!).join(' ')}
         </small>
       )}
-    </label>
+    </div>
   );
 }
 export function Badge({
@@ -191,7 +241,12 @@ export function Badge({
       ? deliveryStatusDescriptions[status]
       : statusDescriptions[status]) ?? label;
   return (
-    <span className={'badge ' + status} tabIndex={0} data-tooltip={description}>
+    <span
+      className={'badge ' + status}
+      tabIndex={0}
+      title={description}
+      data-tooltip={description}
+    >
       {status === 'Delivered' ? (
         <svg
           width={12}
@@ -1434,6 +1489,16 @@ export function OrderFacts({
       {!delivery && (
         <footer className="order-meta-footer">
           <span>آخر تحديث: {dateTime(order.updated_at)}</span>
+          {order.rest_id && (
+            <span>
+              المطعم: <bdi>#{order.rest_id}</bdi>
+            </span>
+          )}
+          {order.company_id && (
+            <span>
+              شركة التوصيل: <bdi>#{order.company_id}</bdi>
+            </span>
+          )}
           {order.customer_id && (
             <span>
               معرّف العميل: <bdi>#{order.customer_id}</bdi>

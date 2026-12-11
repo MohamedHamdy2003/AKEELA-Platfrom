@@ -29,5 +29,5 @@ tests {
 }
 
 docs {
-  Updates shared fields. To upload a customer profile photo from a device (compressed to WebP and stored by the server), use PUT /customer/avatar in folder 15. Send cus_avatar_url: null here only to clear it. Pending/Suspended restaurant edits return 403.
+  Updates shared account fields (`full_name` and `phone`). Customer profile photos are managed exclusively via `PUT /customer/avatar` and `DELETE /customer/avatar` in folder 15. Pending/Suspended restaurant edits return 403.
 }

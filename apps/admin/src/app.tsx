@@ -78,7 +78,12 @@ function AdminWorkspace() {
     const change = () => setRoute(currentRoute());
     window.addEventListener('popstate', change);
     window.addEventListener('hashchange', change);
-    api.onSessionEnd = () => setUser(null);
+    api.onSessionEnd = () => {
+      setUser(null);
+      setOrdersStatus('');
+      setRestaurantsStatus('');
+      setStatus('connecting');
+    };
     return () => {
       window.removeEventListener('popstate', change);
       window.removeEventListener('hashchange', change);
@@ -98,7 +103,7 @@ function AdminWorkspace() {
       if (!active) return;
       stop = watchOrders({
         baseUrl: base,
-        getToken: () => api.tokenForRealtime(),
+        getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
         changed: () => setRevision((n) => n + 1),
         status: setStatus,
       });
@@ -134,23 +139,36 @@ function AdminWorkspace() {
           {restoring ? (
             <Loading />
           ) : (
-            <Failure error={restoreError} retry={retryRestore} />
+            <>
+              <Failure error={restoreError} retry={retryRestore} />
+              <div className="actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={forceLocalLogout}
+                >
+                  تسجيل الخروج والعودة لتسجيل الدخول
+                </button>
+              </div>
+            </>
           )}
         </section>
       </main>
     );
   if (!user)
     return (
-      <AuthPage
-        api={api}
-        title="إدارة المنصة"
-        theme="admin"
-        initialNotice={authNotice}
-        login={(account) => {
-          setAuthNotice('');
-          setUser(account);
-        }}
-      />
+      <ArabicFields>
+        <AuthPage
+          api={api}
+          title="إدارة المنصة"
+          theme="admin"
+          initialNotice={authNotice}
+          login={(account) => {
+            setAuthNotice('');
+            setUser(account);
+          }}
+        />
+      </ArabicFields>
     );
   return (
     <ArabicFields>

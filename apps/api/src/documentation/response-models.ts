@@ -175,6 +175,7 @@ const account = {
   role: { type: 'string', enum: roles } as SchemaObject,
   is_active: bool,
   email_verified_at: { ...time, nullable: true },
+  deleted_at: { ...time, nullable: true },
   profile: {
     oneOf: [
       ref('CustomerAccountProfile'),
@@ -692,32 +693,48 @@ export const responseModels: Record<string, SchemaObject> = {
     revenue: money,
     share_pct: { type: 'number', minimum: 0, maximum: 100 },
   }),
-  RestaurantAnalytics: object(
-    {
-      range: {
-        type: 'string',
-        enum: ['today', '7d', '30d', '90d', 'all', 'custom'],
+  RestaurantAnalytics: (() => {
+    const base = object(
+      {
+        range: {
+          type: 'string',
+          enum: ['today', '7d', '30d', '90d', 'all', 'custom'],
+        },
+        generated_at: time,
+        kpis: ref('RestaurantAnalyticsKpis'),
+        previous_kpis: {
+          oneOf: [
+            ref('RestaurantAnalyticsPreviousKpis'),
+            { type: 'object', nullable: true, enum: [null] },
+          ],
+        },
+        live_alerts: ref('RestaurantAnalyticsLiveAlerts'),
+        status_breakdown: ref('OrderStatusCounts'),
+        daily_series: array('RestaurantAnalyticsDailyPoint'),
+        peak_hours: array('RestaurantAnalyticsHourPoint'),
+        menu_totals: ref('RestaurantAnalyticsMenuTotals'),
+        top_items: array('RestaurantAnalyticsTopItem'),
+        slow_items: array('RestaurantAnalyticsSlowItem'),
+        top_addons: array('RestaurantAnalyticsTopAddon'),
+        category_breakdown: array('RestaurantAnalyticsCategory'),
       },
-      generated_at: time,
-      kpis: ref('RestaurantAnalyticsKpis'),
-      previous_kpis: {
-        oneOf: [
-          ref('RestaurantAnalyticsPreviousKpis'),
-          { type: 'object', nullable: true, enum: [null] },
-        ],
+      'Restaurant-scoped sales, kitchen operations, loyalty, and menu intelligence analytics for the selected Africa/Cairo time window.',
+    );
+    return {
+      ...base,
+      properties: {
+        ...base.properties,
+        date_from: text(
+          'Inclusive start date (YYYY-MM-DD, Africa/Cairo), present when range is custom.',
+          true,
+        ),
+        date_to: text(
+          'Inclusive end date (YYYY-MM-DD, Africa/Cairo), present when range is custom.',
+          true,
+        ),
       },
-      live_alerts: ref('RestaurantAnalyticsLiveAlerts'),
-      status_breakdown: ref('OrderStatusCounts'),
-      daily_series: array('RestaurantAnalyticsDailyPoint'),
-      peak_hours: array('RestaurantAnalyticsHourPoint'),
-      menu_totals: ref('RestaurantAnalyticsMenuTotals'),
-      top_items: array('RestaurantAnalyticsTopItem'),
-      slow_items: array('RestaurantAnalyticsSlowItem'),
-      top_addons: array('RestaurantAnalyticsTopAddon'),
-      category_breakdown: array('RestaurantAnalyticsCategory'),
-    },
-    'Restaurant-scoped sales, kitchen operations, loyalty, and menu intelligence analytics for the selected Africa/Cairo time window.',
-  ),
+    };
+  })(),
   RestaurantReview: object({
     owner: {
       ...object({
@@ -770,6 +787,11 @@ export const responseModels: Record<string, SchemaObject> = {
   SearchRestaurant: object({
     ...restaurant,
     is_open: bool,
+    active_offers_count: {
+      ...integer,
+      description:
+        'Count of currently active in-window offers for this restaurant.',
+    },
     matched_in: {
       type: 'array',
       items: {

@@ -16,7 +16,8 @@
     "./screens": "./src/screens.tsx",
     "./detail-workspace": "./src/detail-workspace.tsx",
     "./arabic-date-utils": "./src/arabic-date-utils.ts",
-    "./arabic-date-fields": "./src/arabic-date-fields.tsx"
+    "./arabic-date-fields": "./src/arabic-date-fields.tsx",
+    "./arabic-fields": "./src/arabic-fields.tsx"
   },
   "dependencies": {
     "@akeela/brand": "0.1.0",

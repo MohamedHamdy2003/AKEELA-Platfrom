@@ -2,11 +2,18 @@ import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { ApiError } from '../../common/http/api-error';
 import { UsersService } from '../users/users.service';
+import { escapeLikePattern, normalizeSearchText } from '../catalog/search-text';
 import { RestaurantProfile } from './entities/restaurant-profile.entity';
 import {
   RestaurantDashboardResponse,
   UpdateRestaurantProfileDto,
 } from './restaurants.dto';
+
+export type ImageCleanupHook = (
+  url: string | null | undefined,
+) => Promise<boolean>;
+export type FeedInvalidatorHook = () => void;
+export type RestaurantSuspendedHook = (restId: string) => void;
 
 export interface RestaurantRegistration {
   rest_title: string;
@@ -28,17 +35,37 @@ export interface RestaurantListFilters {
 
 @Injectable()
 export class RestaurantsService {
+  private imageCleanupHook?: ImageCleanupHook;
+  private readonly feedInvalidators: FeedInvalidatorHook[] = [];
+  private restaurantSuspendedHook?: RestaurantSuspendedHook;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly users: UsersService,
   ) {}
 
+  registerImageCleanup(hook: ImageCleanupHook): void {
+    this.imageCleanupHook = hook;
+  }
+
+  registerFeedInvalidator(hook: FeedInvalidatorHook): void {
+    this.feedInvalidators.push(hook);
+  }
+
+  registerRestaurantSuspendedHook(hook: RestaurantSuspendedHook): void {
+    this.restaurantSuspendedHook = hook;
+  }
+
+  private invalidateFeeds(): void {
+    for (const fn of this.feedInvalidators) fn();
+  }
+
   async assertCatalogWritable(restId: string, manager: EntityManager) {
     const candidate = await this.profileById(restId, manager);
     const user = candidate
-      ? await this.users.byId(candidate.user_id, manager, true)
+      ? await this.users.byId(candidate.user_id, manager, 'share')
       : null;
-    const profile = await this.profileById(restId, manager, true);
+    const profile = await this.profileById(restId, manager, 'no_key_update');
     if (!user?.is_active || !user.email_verified_at)
       throw new ApiError(
         403,
@@ -69,13 +96,30 @@ export class RestaurantsService {
     userId: string,
     url: string,
     manager: EntityManager,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const profile = await this.profile(userId, manager);
     if (!profile) throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found.');
-    await this.assertCatalogWritable(profile.rest_id, manager);
+    const locked = await this.assertCatalogWritable(profile.rest_id, manager);
+    const previousUrl = locked.rest_image_url_mobile ?? null;
     await manager
       .getRepository(RestaurantProfile)
-      .update({ rest_id: profile.rest_id }, { rest_image_url_mobile: url });
+      .update({ rest_id: locked.rest_id }, { rest_image_url_mobile: url });
+    this.invalidateFeeds();
+    return previousUrl;
+  }
+
+  async isImageReferenced(filename: string): Promise<boolean> {
+    const rows = (await this.dataSource
+      .getRepository(RestaurantProfile)
+      .createQueryBuilder('r')
+      .select('1', 'found')
+      .where('r.rest_image_url_mobile IS NOT NULL')
+      .andWhere('LOWER(r.rest_image_url_mobile) LIKE :suffix', {
+        suffix: `%/images/${filename.toLowerCase()}%`,
+      })
+      .limit(1)
+      .getRawMany()) as unknown[];
+    return rows.length > 0;
   }
   async saleStatus(restId: string, manager: EntityManager) {
     const { entities, raw } = await manager
@@ -103,12 +147,17 @@ export class RestaurantsService {
     };
   }
 
-  async forOrderHandling(userId: string, manager: EntityManager, lock = false) {
+  async forOrderHandling(
+    userId: string,
+    manager: EntityManager,
+    lock: boolean | 'share' = false,
+  ) {
     const qb = manager
       .getRepository(RestaurantProfile)
       .createQueryBuilder('r')
       .where('r.user_id = :userId', { userId });
-    if (lock) qb.setLock('pessimistic_write');
+    if (lock === 'share') qb.setLock('pessimistic_read');
+    else if (lock) qb.setLock('for_no_key_update');
     const profile = await qb.getOne();
     if (!profile || profile.activation_status !== 'Active')
       throw new ApiError(
@@ -213,13 +262,15 @@ export class RestaurantsService {
   async profileById(
     restId: string,
     manager = this.dataSource.manager,
-    lock = false,
+    lock: boolean | 'share' | 'no_key_update' = false,
   ): Promise<RestaurantProfile | null> {
     const qb = manager
       .getRepository(RestaurantProfile)
       .createQueryBuilder('r')
       .where('r.rest_id = :restId', { restId });
-    if (lock) qb.setLock('pessimistic_write');
+    if (lock === true) qb.setLock('pessimistic_write');
+    else if (lock === 'share') qb.setLock('pessimistic_read');
+    else if (lock === 'no_key_update') qb.setLock('for_no_key_update');
     return qb.getOne();
   }
 
@@ -230,7 +281,8 @@ export class RestaurantsService {
     const qb = manager
       .getRepository(RestaurantProfile)
       .createQueryBuilder('r')
-      .orderBy('r.created_at', 'DESC');
+      .orderBy('r.created_at', 'DESC')
+      .addOrderBy('r.rest_id', 'DESC');
     if (filters.activation_status !== undefined) {
       qb.andWhere('r.activation_status = :activation_status', {
         activation_status: filters.activation_status,
@@ -238,10 +290,11 @@ export class RestaurantsService {
     }
     const search = filters.search?.trim();
     if (search) {
-      const escaped = search.replace(/[\\%_]/g, '\\$&');
+      const normalized = normalizeSearchText(search);
+      const pattern = `%${escapeLikePattern(normalized || search.toLowerCase())}%`;
       qb.leftJoin('users', 'u', 'u.user_id = r.user_id').andWhere(
-        "(r.rest_title ILIKE :search ESCAPE '\\' OR u.full_name ILIKE :search ESCAPE '\\')",
-        { search: `%${escaped}%` },
+        "(normalize_search_text(r.rest_title) LIKE :pattern ESCAPE '\\' OR normalize_search_text(u.full_name) LIKE :pattern ESCAPE '\\')",
+        { pattern },
       );
     }
     const take = filters.take ?? 20;
@@ -275,8 +328,8 @@ export class RestaurantsService {
     restId: string,
     activation_status: 'Active' | 'Suspended',
   ): Promise<RestaurantProfile> {
-    return this.dataSource.transaction(async (manager) => {
-      const existing = await this.profileById(restId, manager, true);
+    const updated = await this.dataSource.transaction(async (manager) => {
+      const existing = await this.profileById(restId, manager, 'no_key_update');
       if (!existing) {
         throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found.');
       }
@@ -285,6 +338,11 @@ export class RestaurantsService {
         .update({ rest_id: restId }, { activation_status });
       return (await this.profileById(restId, manager))!;
     });
+    this.invalidateFeeds();
+    if (activation_status === 'Suspended') {
+      this.restaurantSuspendedHook?.(restId);
+    }
+    return updated;
   }
 
   async getProfile(
@@ -332,56 +390,74 @@ export class RestaurantsService {
     userId: string,
     input: UpdateRestaurantProfileDto,
   ): Promise<RestaurantProfile> {
-    return this.dataSource.transaction(async (manager) => {
-      const owner = await this.users.byId(userId, manager, true);
-      if (!owner?.is_active || !owner.email_verified_at)
-        throw new ApiError(
-          403,
-          'FORBIDDEN',
-          'An active verified account is required.',
-        );
-      const repo = manager.getRepository(RestaurantProfile);
-      const profile = await repo
-        .createQueryBuilder('r')
-        .where('r.user_id = :userId', { userId })
-        .setLock('pessimistic_write')
-        .getOne();
+    const { saved, previousImageUrl } = await this.dataSource.transaction(
+      async (manager) => {
+        const owner = await this.users.byId(userId, manager, 'share');
+        if (!owner?.is_active || !owner.email_verified_at)
+          throw new ApiError(
+            403,
+            'FORBIDDEN',
+            'An active verified account is required.',
+          );
+        const repo = manager.getRepository(RestaurantProfile);
+        const profile = await repo
+          .createQueryBuilder('r')
+          .where('r.user_id = :userId', { userId })
+          .setLock('for_no_key_update')
+          .getOne();
 
-      if (!profile) {
-        throw new ApiError(404, 'NOT_FOUND', 'Restaurant profile not found.');
-      }
+        if (!profile) {
+          throw new ApiError(404, 'NOT_FOUND', 'Restaurant profile not found.');
+        }
 
-      if (profile.activation_status !== 'Active')
-        throw new ApiError(
-          403,
-          'RESTAURANT_NOT_ACTIVE',
-          'Restaurant management is not active.',
-        );
-      const opens = input.opens_at ?? profile.opens_at;
-      const closes = input.closes_at ?? profile.closes_at;
-      if (opens === closes) {
-        throw new ApiError(
-          422,
-          'VALIDATION_ERROR',
-          'Opening and closing times must differ.',
-          { closes_at: ['Must differ from opens_at.'] },
-        );
-      }
+        if (profile.activation_status !== 'Active')
+          throw new ApiError(
+            403,
+            'RESTAURANT_NOT_ACTIVE',
+            'Restaurant management is not active.',
+          );
+        const opens = input.opens_at ?? profile.opens_at;
+        const closes = input.closes_at ?? profile.closes_at;
+        if (opens === closes) {
+          throw new ApiError(
+            422,
+            'VALIDATION_ERROR',
+            'Opening and closing times must differ.',
+            { closes_at: ['Must differ from opens_at.'] },
+          );
+        }
 
-      if (input.rest_title !== undefined) profile.rest_title = input.rest_title;
-      if (input.rest_description !== undefined)
-        profile.rest_description = input.rest_description;
-      if (input.rest_image_url_mobile !== undefined)
-        profile.rest_image_url_mobile = input.rest_image_url_mobile;
-      if (input.rest_address !== undefined)
-        profile.rest_address = input.rest_address;
-      if (input.longitude !== undefined) profile.longitude = input.longitude;
-      if (input.latitude !== undefined) profile.latitude = input.latitude;
-      if (input.opens_at !== undefined) profile.opens_at = input.opens_at;
-      if (input.closes_at !== undefined) profile.closes_at = input.closes_at;
-      if (input.is_active !== undefined) profile.is_active = input.is_active;
+        const oldImage = profile.rest_image_url_mobile ?? null;
+        if (input.rest_title !== undefined)
+          profile.rest_title = input.rest_title;
+        if (input.rest_description !== undefined)
+          profile.rest_description = input.rest_description;
+        if (input.rest_image_url_mobile !== undefined)
+          profile.rest_image_url_mobile = input.rest_image_url_mobile;
+        if (input.rest_address !== undefined)
+          profile.rest_address = input.rest_address;
+        if (input.longitude !== undefined) profile.longitude = input.longitude;
+        if (input.latitude !== undefined) profile.latitude = input.latitude;
+        if (input.opens_at !== undefined) profile.opens_at = input.opens_at;
+        if (input.closes_at !== undefined) profile.closes_at = input.closes_at;
+        if (input.is_active !== undefined) profile.is_active = input.is_active;
 
-      return repo.save(profile);
-    });
+        const nextSaved = await repo.save(profile);
+        return {
+          saved: nextSaved,
+          previousImageUrl:
+            input.rest_image_url_mobile !== undefined &&
+            oldImage &&
+            oldImage !== nextSaved.rest_image_url_mobile
+              ? oldImage
+              : null,
+        };
+      },
+    );
+    this.invalidateFeeds();
+    if (previousImageUrl) {
+      void this.imageCleanupHook?.(previousImageUrl);
+    }
+    return saved;
   }
 }

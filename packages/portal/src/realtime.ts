@@ -2,7 +2,7 @@ import { io } from 'socket.io-client';
 export type RealtimeStatus = 'connecting' | 'connected' | 'offline';
 export function watchOrders(options: {
   baseUrl: string;
-  getToken: () => Promise<string | null>;
+  getToken: (forceRefresh?: boolean) => Promise<string | null>;
   changed: () => void;
   status?: (state: RealtimeStatus) => void;
 }) {
@@ -11,6 +11,8 @@ export function watchOrders(options: {
     globalThis.location?.href ?? 'http://localhost',
   ).origin;
   let stopped = false;
+  let terminalError = false;
+  let forceRefreshNext = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let hasConnectedOnce = false;
@@ -21,23 +23,35 @@ export function watchOrders(options: {
     reconnectionDelay: 1000,
     reconnectionDelayMax: 15000,
     auth: (done) => {
+      const shouldForceRefresh = forceRefreshNext;
+      forceRefreshNext = false;
       void options
-        .getToken()
+        .getToken(shouldForceRefresh)
         .then((token) => {
-          if (!stopped) done({ token: token ?? '' });
+          if (stopped) return;
+          if (!token) {
+            terminalError = true;
+            options.status?.('offline');
+            socket.disconnect();
+            return;
+          }
+          done({ token });
         })
         .catch(() => {
-          if (!stopped) done({ token: '' });
+          if (stopped) return;
+          terminalError = true;
+          options.status?.('offline');
+          socket.disconnect();
         });
     },
   });
 
-  const scheduleReconnect = (delayMs: number, sync = true) => {
-    if (stopped) return;
+  const scheduleReconnect = (delayMs: number, sync = false) => {
+    if (stopped || terminalError) return;
     if (retry) clearTimeout(retry);
     retry = setTimeout(() => {
       retry = undefined;
-      if (stopped || socket.connected) return;
+      if (stopped || terminalError || socket.connected) return;
       if (sync) options.changed();
       options.status?.('connecting');
       socket.connect();
@@ -50,6 +64,7 @@ export function watchOrders(options: {
       retry = undefined;
     }
     failures = 0;
+    forceRefreshNext = false;
     options.status?.('connected');
     // Skip redundant refetch on the very first connect since views just mounted;
     // always resynchronize after any reconnect to recover missed events.
@@ -64,9 +79,10 @@ export function watchOrders(options: {
   }
 
   socket.on('disconnect', (reason) => {
-    if (stopped) return;
+    if (stopped || terminalError) return;
     options.status?.('offline');
     if (reason === 'io server disconnect') {
+      forceRefreshNext = true;
       failures = Math.min(failures + 1, 6);
       const backoff = Math.min(30_000, 1500 * 2 ** (failures - 1));
       // Resynchronize REST once on actual reconnect (connect handler), not on every failed retry.
@@ -77,13 +93,18 @@ export function watchOrders(options: {
   socket.on('connect_error', (err) => {
     if (stopped) return;
     options.status?.('offline');
-    if (!socket.active) {
-      if (
-        err?.message === 'ORIGIN_NOT_ALLOWED' ||
-        err?.message === 'CONNECTION_LIMIT'
-      ) {
-        return;
-      }
+    if (
+      err?.message === 'ORIGIN_NOT_ALLOWED' ||
+      err?.message === 'CONNECTION_LIMIT'
+    ) {
+      terminalError = true;
+      socket.disconnect();
+      return;
+    }
+    if (err?.message === 'UNAUTHENTICATED') {
+      forceRefreshNext = true;
+    }
+    if (!socket.active && !terminalError) {
       failures = Math.min(failures + 1, 6);
       const backoff = Math.min(30_000, 2000 * 2 ** (failures - 1));
       scheduleReconnect(backoff, false);
@@ -91,7 +112,7 @@ export function watchOrders(options: {
   });
 
   const onNetworkReturn = () => {
-    if (stopped || socket.connected) return;
+    if (stopped || terminalError || socket.connected) return;
     if (
       typeof document !== 'undefined' &&
       document.visibilityState === 'hidden'
@@ -99,7 +120,8 @@ export function watchOrders(options: {
       return;
     }
     failures = 0;
-    scheduleReconnect(300, hasConnectedOnce);
+    // Connect handler already triggers options.changed() once reconnected.
+    scheduleReconnect(300, false);
   };
 
   if (typeof window !== 'undefined') {
