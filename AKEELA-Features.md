@@ -385,3 +385,20 @@ JWT goes in handshake auth.token; namespace /orders, transport websocket, path /
 | POST | `/admin/policies/{policy_id}/sections` | Add a new ordered clause to a policy. |
 | PATCH | `/admin/policies/{policy_id}/sections/{section_id}` | Update or reorder an existing policy clause. |
 | DELETE | `/admin/policies/{policy_id}/sections/{section_id}` | Delete a clause from a policy. |
+
+## 20. Customer Support Phones
+
+**Rules**
+
+- `GET /support/phones` is public (no JWT required) so customers can reach support before login, during password recovery, or from in-app help screens. Returns active support phone numbers ordered by `display_order ASC, phone_id ASC`.
+- Supports international E.164 numbers (`+2010...`, 8–15 digits) as well as 4–6 digit short hotlines (`19xxx`). Spaces, dashes, and Arabic/Persian numerals are normalized on input.
+- `has_whatsapp = true` requires an international `+` number (`422 VALIDATION_ERROR` otherwise). Duplicate phone numbers return `409 CONFLICT`.
+- Admin routes (`/admin/support/phones*`) require an active verified `Admin` account to list (all or filtered by `is_active`), create, edit, reorder (`display_order` normalized `1..N`), toggle visibility, and delete support numbers. Every Admin mutation invalidates the short public cache immediately.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/support/phones` | List active customer support phone numbers for mobile and web clients. |
+| GET | `/admin/support/phones` | List all customer support phone numbers (active and hidden) for Admin management. |
+| POST | `/admin/support/phones` | Add a new customer support phone number. |
+| PATCH | `/admin/support/phones/{phone_id}` | Update a support phone label, number, WhatsApp flag, working hours, order, or visibility. |
+| DELETE | `/admin/support/phones/{phone_id}` | Delete a customer support phone number permanently. |

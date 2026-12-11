@@ -39,6 +39,7 @@ import {
   ListAdminPoliciesQuery,
   ListPublicPoliciesQuery,
 } from '../modules/policies/policies.dto';
+import { ListAdminSupportPhonesQuery } from '../modules/support/support.dto';
 
 const guide = `REST API for AKEELA mobile and browser clients.
 
@@ -85,6 +86,7 @@ const rules: Record<string, string> = {
   '16': 'Public operational checks, no JWT required. live checks process liveness; ready verifies the database with SELECT 1. Database failure returns 503 NOT_READY without connection details.',
   '18': 'Authenticated users register and manage FCM device tokens bound to their active session (up to 15 devices per account; re-registering an existing token reassigns it to the current user/session). Order lifecycle events automatically trigger best-effort FCM HTTP v1 pushes to relevant active recipients and prune permanently unregistered tokens. Admin can dispatch custom or test notifications to a single user_id or role.',
   '19': 'Public GET /policies and GET /policies/{slug} need no authentication and serve active legal and operational policies (with live web pages at /legal, /legal/{slug}, /privacy-policy, and /terms for Google Play and Apple App Store compliance). Admin routes (/admin/policies*) require an active verified Admin to create, edit, reorder, publish/unpublish, and delete policies and individual clauses. Store-required system policies (privacy-policy, terms-and-conditions, account-deletion-policy) cannot be deleted or deactivated (409 SYSTEM_POLICY_PROTECTED) and must retain at least one clause (409 POLICY_REQUIRES_SECTION), while all of their clauses can be edited, added, reordered, and deleted freely. Content updates automatically increment version and invalidate public cache.',
+  '20': 'Public GET /support/phones requires no authentication and returns active customer support phone numbers ordered by display_order (supporting international E.164 numbers and 4-6 digit short hotlines, optional WhatsApp capability, and optional working hours). Admin routes (/admin/support/phones*) require an active verified Admin to list, add, edit, reorder, toggle visibility, and delete support phone numbers; WhatsApp support requires an international + number and public cache invalidates immediately on every Admin change.',
 };
 
 function isPublic(doc: OperationDoc): boolean {
@@ -95,6 +97,7 @@ function isPublic(doc: OperationDoc): boolean {
     doc.path === '/api/v1/search' ||
     doc.path === '/api/v1/policies' ||
     doc.path.startsWith('/api/v1/policies/') ||
+    doc.path === '/api/v1/support/phones' ||
     doc.path.startsWith('/api/v1/health/')
   );
 }
@@ -491,6 +494,7 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
       RestaurantAnalyticsQuery,
       ListPublicPoliciesQuery,
       ListAdminPoliciesQuery,
+      ListAdminSupportPhonesQuery,
     ],
     operationIdFactory: (controller, method) =>
       `${controller.replace(/Controller$/, '')}_${method}`,

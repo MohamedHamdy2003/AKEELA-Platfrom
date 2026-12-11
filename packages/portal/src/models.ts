@@ -412,3 +412,14 @@ export interface PolicySummary {
 export interface PolicyDetail extends PolicySummary {
   sections: PolicySection[];
 }
+export interface SupportPhone {
+  phone_id: string;
+  label: string;
+  phone_number: string;
+  has_whatsapp: boolean;
+  working_hours: string | null;
+  display_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}

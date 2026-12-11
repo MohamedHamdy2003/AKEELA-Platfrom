@@ -1,0 +1,15 @@
+meta {
+  name: Admin list support phones
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/admin/support/phones
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(200); });
+}

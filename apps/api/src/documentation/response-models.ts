@@ -876,6 +876,29 @@ export const responseModels: Record<string, SchemaObject> = {
     policy_id: id,
     deleted: bool,
   }),
+  SupportPhone: object({
+    phone_id: id,
+    label: text('Support line label (e.g. customer support, order inquiries).'),
+    phone_number: {
+      type: 'string',
+      pattern: '^(\\+[1-9][0-9]{7,14}|[1-9][0-9]{3,5})$',
+      description:
+        'International E.164 phone number (+2010...) or 4-6 digit short hotline.',
+    },
+    has_whatsapp: bool,
+    working_hours: {
+      ...text('Optional working hours note.'),
+      nullable: true,
+    },
+    display_order: { ...integer, minimum: 1 },
+    is_active: bool,
+    created_at: time,
+    updated_at: time,
+  }),
+  SupportPhoneDeleteResult: object({
+    phone_id: id,
+    deleted: bool,
+  }),
   SearchRestaurant: object({
     ...restaurant,
     is_open: bool,

@@ -1352,3 +1352,29 @@ JWT goes in handshake auth.token; namespace /orders, transport websocket, path /
   ]
 }
 ```
+
+## 20. Customer Support Phones
+
+| Method | Route | Purpose | Request | Response data |
+|---|---|---|---|---|
+| GET | `/support/phones` | List active customer support phone numbers for mobile and web clients. | No body/auth | `200` · List<SupportPhone> |
+| GET | `/admin/support/phones` | List all customer support phone numbers (active and hidden) for Admin management. | Query: optional `is_active` (`true` \| `false`) | `200` · List<SupportPhone> |
+| POST | `/admin/support/phones` | Add a new customer support phone number. | Body: `{"label":"خدمة العملاء الرئيسية","phone_number":"+201001234567","has_whatsapp":true,"working_hours":"يوميًا من 9:00 صباحًا حتى 2:00 صباحًا","is_active":true}` | `201` · SupportPhone |
+| PATCH | `/admin/support/phones/{phone_id}` | Update a support phone label, number, WhatsApp flag, working hours, order, or visibility. | Body: any of `label`, `phone_number`, `has_whatsapp`, `working_hours`, `display_order`, `is_active` | `200` · SupportPhone |
+| DELETE | `/admin/support/phones/{phone_id}` | Delete a customer support phone number permanently. | No body | `200` · SupportPhoneDeleteResult |
+
+### SupportPhone
+
+```json
+{
+  "phone_id": "1",
+  "label": "خدمة العملاء الرئيسية",
+  "phone_number": "+201001234567",
+  "has_whatsapp": true,
+  "working_hours": "يوميًا من 9:00 صباحًا حتى 2:00 صباحًا",
+  "display_order": 1,
+  "is_active": true,
+  "created_at": "2026-12-11T12:00:00.000+02:00",
+  "updated_at": "2026-12-11T12:00:00.000+02:00"
+}
+```
