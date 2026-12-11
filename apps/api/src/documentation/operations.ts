@@ -1138,4 +1138,60 @@ export const operations: OperationDoc[] = [
     status: 200,
     model: 'PolicySectionDeleteResult',
   },
+  {
+    method: 'get',
+    path: '/api/v1/support/phones',
+    tag: '20. Customer Support Phones',
+    summary:
+      'List active customer support phone numbers for mobile and web clients.',
+    status: 200,
+    model: 'List<SupportPhone>',
+  },
+  {
+    method: 'get',
+    path: '/api/v1/admin/support/phones',
+    tag: '20. Customer Support Phones',
+    summary:
+      'List all customer support phone numbers (active and hidden) for Admin management.',
+    status: 200,
+    model: 'List<SupportPhone>',
+  },
+  {
+    method: 'post',
+    path: '/api/v1/admin/support/phones',
+    tag: '20. Customer Support Phones',
+    summary: 'Add a new customer support phone number.',
+    status: 201,
+    model: 'SupportPhone',
+    bodyExample: {
+      label: 'خدمة العملاء الرئيسية',
+      phone_number: '+201001234567',
+      has_whatsapp: true,
+      working_hours: 'يوميًا من 9:00 صباحًا حتى 2:00 صباحًا',
+      is_active: true,
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/admin/support/phones/{phone_id}',
+    tag: '20. Customer Support Phones',
+    summary:
+      'Update a support phone label, number, WhatsApp flag, working hours, display order, or active status.',
+    status: 200,
+    model: 'SupportPhone',
+    bodyExample: {
+      label: 'دعم الطلبات والشكاوى',
+      has_whatsapp: true,
+      working_hours: '24 ساعة يوميًا',
+      display_order: 1,
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/admin/support/phones/{phone_id}',
+    tag: '20. Customer Support Phones',
+    summary: 'Delete a customer support phone number permanently.',
+    status: 200,
+    model: 'SupportPhoneDeleteResult',
+  },
 ];

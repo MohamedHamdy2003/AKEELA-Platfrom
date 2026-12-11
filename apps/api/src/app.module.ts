@@ -16,6 +16,7 @@ import { CartModule } from './modules/cart/cart.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PoliciesModule } from './modules/policies/policies.module';
+import { SupportModule } from './modules/support/support.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { PoliciesModule } from './modules/policies/policies.module';
     OrdersModule,
     NotificationsModule,
     PoliciesModule,
+    SupportModule,
     ImagesModule,
     HealthModule,
   ],

@@ -86,7 +86,7 @@ test('OpenAPI describes every real REST route with validated schemas, inputs, au
           .map((method) => `${method} ${path}`),
       )
       .sort();
-    assert.equal(found.length, 109);
+    assert.equal(found.length, 114);
     assert.deepEqual(
       found,
       operations.map((o) => `${o.method} ${o.path}`).sort(),
@@ -422,10 +422,10 @@ test('four role references include only role routes, usable feature tags and rea
     const original = JSON.stringify(source);
     const union = new Set<string>();
     const expectedCounts = {
-      customer: 46,
-      restaurant: 47,
-      admin: 38,
-      'delivery-company': 29,
+      customer: 47,
+      restaurant: 48,
+      admin: 43,
+      'delivery-company': 30,
     };
     const common = [
       '/api/v1/auth/login',
@@ -435,6 +435,7 @@ test('four role references include only role routes, usable feature tags and rea
       '/api/v1/me/password',
       '/api/v1/policies',
       '/api/v1/policies/{slug}',
+      '/api/v1/support/phones',
       '/api/v1/health/ready',
     ];
     for (const role of swaggerRoles) {
@@ -486,6 +487,13 @@ test('four role references include only role routes, usable feature tags and rea
         role.slug === 'admin',
       );
       assert.deepEqual(doc.paths['/api/v1/policies']!.get!.tags, ['Policies']);
+      assert.equal(
+        !!doc.paths['/api/v1/admin/support/phones'],
+        role.slug === 'admin',
+      );
+      assert.deepEqual(doc.paths['/api/v1/support/phones']!.get!.tags, [
+        'Support',
+      ]);
       assert.equal(
         !!doc.paths['/api/v1/delivery-company/drivers'],
         role.slug === 'delivery-company',
@@ -554,7 +562,7 @@ test('four role references include only role routes, usable feature tags and rea
           ['Product Addons'],
         );
     }
-    assert.equal(union.size, 109);
+    assert.equal(union.size, 114);
     assert.equal(
       JSON.stringify(source),
       original,

@@ -37,6 +37,11 @@ const AccountScreen = lazy(() =>
 const Policies = lazy(() =>
   import('./features/policies').then((m) => ({ default: m.Policies })),
 );
+const SupportPhones = lazy(() =>
+  import('./features/support-phones').then((m) => ({
+    default: m.SupportPhones,
+  })),
+);
 const currentRoute = () => {
   if (typeof window === 'undefined') return 'home';
   if (window.location.hash.startsWith('#/')) {
@@ -227,6 +232,7 @@ function AdminWorkspace() {
             />
           )}
           {route === 'policies' && <Policies />}
+          {route === 'support' && <SupportPhones />}
           {route === 'account' && (
             <AccountScreen
               api={api}

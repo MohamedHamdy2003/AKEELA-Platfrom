@@ -20,6 +20,7 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 | Create Delivery Company         | Create company login account and company profile together.                                                                                    |
 | Orders                          | Platform order monitoring, status/date filters, order details and eligible failure action.                                                    |
 | Policies & Legal Rules          | Manage Privacy Policy, Terms & Conditions, Account Deletion, Cancellation/Refund, Delivery, Payment and custom policies/clauses + store URLs. |
+| Customer Support Phones         | Add, edit, reorder, hide/show, and delete customer support phone numbers (international + WhatsApp or short hotlines) served to mobile apps.  |
 | My Account                      | Read/edit own full name/phone, change password, logout.                                                                                       |
 
 ## 01. Authentication and My Account
@@ -114,6 +115,24 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 | DELETE | `/admin/policies/{policy_id}/sections/{section_id}` | Delete a clause (store-required policies keep at least one clause).                                          |
 
 - Provides one-click copy and live preview links for Google Play and App Store compliance URLs (`/legal/privacy-policy`, `/legal/terms-and-conditions`, `/account-deletion`). See [STORE-COMPLIANCE.md](../STORE-COMPLIANCE.md).
+
+## 06. Customer Support Phones
+
+| Method | API                                | Screen action                                                                                     |
+| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| GET    | `/admin/support/phones`            | List all customer support phone numbers (active and hidden).                                      |
+| POST   | `/admin/support/phones`            | Add a new support number (`label`, `phone_number`, `has_whatsapp`, `working_hours`, `is_active`). |
+| PATCH  | `/admin/support/phones/{phone_id}` | Edit details, reorder display order, or toggle customer visibility.                               |
+| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently.                                                        |
+
+## 06. Customer Support Phones
+
+| Method | API                                | Screen action                                                                                     |
+| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| GET    | `/admin/support/phones`            | List all customer support phone numbers (active and hidden).                                      |
+| POST   | `/admin/support/phones`            | Add a new support number (`label`, `phone_number`, `has_whatsapp`, `working_hours`, `is_active`). |
+| PATCH  | `/admin/support/phones/{phone_id}` | Edit details, reorder display order, or toggle customer visibility.                               |
+| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently.                                                        |
 
 ## UI and Integration Rules
 

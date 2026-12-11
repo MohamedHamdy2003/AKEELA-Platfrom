@@ -865,6 +865,21 @@ export const responseExamples: Record<string, unknown> = {
     policy_id: '5',
     deleted: true,
   },
+  SupportPhone: {
+    phone_id: '1',
+    label: 'خدمة العملاء الرئيسية',
+    phone_number: '+201001234567',
+    has_whatsapp: true,
+    working_hours: 'يوميًا من 9:00 صباحًا حتى 2:00 صباحًا',
+    display_order: 1,
+    is_active: true,
+    created_at: '2026-12-11T12:00:00.000+02:00',
+    updated_at: '2026-12-11T12:00:00.000+02:00',
+  },
+  SupportPhoneDeleteResult: {
+    phone_id: '1',
+    deleted: true,
+  },
   PublicOfferFeedItem: {
     offer_id: '400',
     rest_id: '10',

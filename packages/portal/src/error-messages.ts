@@ -84,6 +84,9 @@ function translateConflictMessage(raw: string): string {
   if (lower.includes('policy') && lower.includes('slug')) {
     return 'توجد سياسة أخرى بنفس المعرّف البرمجي (Slug) بالفعل. اختر معرّفًا مختلفًا.';
   }
+  if (lower.includes('support phone')) {
+    return 'رقم خدمة العملاء هذا مسجّل بالفعل.';
+  }
   if (
     lower.includes('order status') ||
     lower.includes('pending orders') ||
@@ -160,6 +163,10 @@ const FIELD_LABELS: Record<string, string> = {
   summary: 'الوصف المختصر',
   content: 'نص البند',
   sections: 'البنود',
+  label: 'اسم الرقم',
+  phone_number: 'رقم الهاتف',
+  has_whatsapp: 'دعم واتساب',
+  working_hours: 'ساعات العمل',
 };
 
 export function translateFieldLabel(field: string): string {
@@ -234,6 +241,18 @@ export function translateFieldReason(field: string, reason: string): string {
   }
   if (clean === 'content') {
     return 'أدخل نص البند بوضوح (10 أحرف على الأقل).';
+  }
+  if (clean === 'has_whatsapp' || lower.includes('whatsapp requires')) {
+    return 'تفعيل واتساب يتطلب رقمًا دوليًا يبدأ بـ + ورمز الدولة (مثل +2010...).';
+  }
+  if (clean === 'phone_number') {
+    return 'أدخل رقم هاتف دوليًا يبدأ بـ + (8–15 رقمًا) أو خطًا ساخنًا من 4 إلى 6 أرقام.';
+  }
+  if (clean === 'label') {
+    return 'أدخل اسمًا واضحًا للرقم (من حرفين إلى 100 حرف).';
+  }
+  if (clean === 'working_hours') {
+    return 'يجب ألا تتجاوز ساعات العمل 120 حرفًا.';
   }
   return 'راجع القيمة المدخلة في هذا الحقل.';
 }

@@ -1,0 +1,31 @@
+meta {
+  name: Admin add support phone
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/admin/support/phones
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "label": "خدمة العملاء الرئيسية",
+    "phone_number": "+201001234567",
+    "has_whatsapp": true,
+    "working_hours": "يوميًا من 9:00 صباحًا حتى 2:00 صباحًا",
+    "is_active": true
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 && res.getBody()?.data?.phone_id) {
+    bru.setVar("phone_id", String(res.getBody().data.phone_id));
+  }
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(201); });
+}
