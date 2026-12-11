@@ -1306,3 +1306,49 @@ JWT goes in handshake auth.token; namespace /orders, transport websocket, path /
   "pruned_tokens": 0
 }
 ```
+
+## 19. Policies and Legal Documents
+
+| Method | Route | Purpose | Request | Response data |
+|---|---|---|---|---|
+| GET | `/policies` | List published legal and operational policies for mobile and web clients. | Query: optional `category` (`legal` \| `operational`), `include_sections` (`true` \| `false`, default `false`) | `200` · List<PolicySummary> |
+| GET | `/policies/{slug}` | Read one published policy by `slug` including all ordered clauses (`sections`). | Path: `slug` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`) | `200` · PolicyDetail |
+| GET | `/admin/policies` | List all policies (published and drafts) for Admin management. | Query: optional `category`, `is_active` (`true` \| `false`) | `200` · List<PolicySummary> |
+| GET | `/admin/policies/{policy_id}` | Read one policy with all ordered clauses for Admin editing. | No body | `200` · PolicyDetail |
+| POST | `/admin/policies` | Create a new policy document with optional initial clauses. | Body: `{"slug":"loyalty-policy","category":"operational","title":"سياسة نقاط الولاء","summary":"...","is_active":true,"sections":[{"title":"...","content":"..."}]}` | `201` · PolicyDetail |
+| PATCH | `/admin/policies/{policy_id}` | Update policy metadata, display order, or publish status. | Body: any of `title`, `summary`, `category`, `display_order`, `is_active` | `200` · PolicyDetail |
+| DELETE | `/admin/policies/{policy_id}` | Delete a non-system policy and its clauses (`409 SYSTEM_POLICY_PROTECTED` if `is_system`). | No body | `200` · PolicyDeleteResult |
+| POST | `/admin/policies/{policy_id}/sections` | Add a new ordered clause to a policy. | Body: `{"title":"...","content":"...","display_order":1}` (`display_order` optional) | `201` · PolicySection |
+| PATCH | `/admin/policies/{policy_id}/sections/{section_id}` | Update or reorder an existing policy clause. | Body: any of `title`, `content`, `display_order` | `200` · PolicySection |
+| DELETE | `/admin/policies/{policy_id}/sections/{section_id}` | Delete a clause from a policy (`409 POLICY_REQUIRES_SECTION` on last clause of a system policy). | No body | `200` · PolicySectionDeleteResult |
+
+### PolicyDetail
+
+```json
+{
+  "policy_id": "1",
+  "slug": "privacy-policy",
+  "category": "legal",
+  "title": "سياسة الخصوصية",
+  "summary": "توضّح البيانات التي تجمعها منصة أكيلة، وأسباب جمعها، وكيفية حمايتها وحقوق المستخدم.",
+  "display_order": 1,
+  "version": 1,
+  "is_active": true,
+  "is_system": true,
+  "sections_count": 1,
+  "public_url": "https://api.akeelaonline.tech/legal/privacy-policy",
+  "created_at": "2026-12-11T12:00:00.000+02:00",
+  "updated_at": "2026-12-11T12:00:00.000+02:00",
+  "sections": [
+    {
+      "section_id": "1",
+      "policy_id": "1",
+      "title": "البيانات الشخصية التي نجمعها",
+      "content": "نجمع فقط البيانات الضرورية لتشغيل خدمة طلب وتوصيل الطعام بدقة وأمان.",
+      "display_order": 1,
+      "created_at": "2026-12-11T12:00:00.000+02:00",
+      "updated_at": "2026-12-11T12:00:00.000+02:00"
+    }
+  ]
+}
+```

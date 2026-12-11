@@ -1,0 +1,28 @@
+meta {
+  name: Admin add policy clause
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{base_url}}/admin/policies/{{policy_id}}/sections
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "title": "شروط استبدال النقاط",
+    "content": "يمكن استبدال النقاط المتراكمة عند الوصول للحد الأدنى المعلن داخل التطبيق."
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 && res.getBody()?.data?.section_id) {
+    bru.setVar("section_id", String(res.getBody().data.section_id));
+  }
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(201); });
+}

@@ -1,0 +1,37 @@
+meta {
+  name: Admin create policy
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{base_url}}/admin/policies
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "slug": "loyalty-policy",
+    "category": "operational",
+    "title": "سياسة نقاط الولاء",
+    "summary": "توضّح قواعد اكتساب واستبدال نقاط الولاء على الطلبات المؤهلة.",
+    "is_active": true,
+    "sections": [
+      {
+        "title": "آلية اكتساب النقاط",
+        "content": "يكتسب العميل نقاط ولاء تلقائيًا بعد اكتمال تسليم الطلبات المؤهلة."
+      }
+    ]
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 && res.getBody()?.data?.policy_id) {
+    bru.setVar("policy_id", String(res.getBody().data.policy_id));
+  }
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(201); });
+}

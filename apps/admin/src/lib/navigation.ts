@@ -4,5 +4,6 @@ export const navigation: Array<[string, string]> = [
   ['users', 'المستخدمون'],
   ['companies', 'شركات التوصيل'],
   ['orders', 'الطلبات'],
+  ['policies', 'السياسات والقواعد'],
   ['account', 'حسابي'],
 ];

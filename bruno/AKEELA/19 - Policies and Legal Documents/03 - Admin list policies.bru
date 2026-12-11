@@ -1,0 +1,15 @@
+meta {
+  name: Admin list policies
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/admin/policies
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(200); });
+}

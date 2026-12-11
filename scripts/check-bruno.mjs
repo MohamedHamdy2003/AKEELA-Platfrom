@@ -98,6 +98,8 @@ for (const folder of folders) {
       route.startsWith('/restaurants') ||
       route === '/offers' ||
       route === '/search' ||
+      route === '/policies' ||
+      route.startsWith('/policies/') ||
       route.startsWith('/health/') ||
       (route.startsWith('/auth/') && route !== '/auth/logout');
     assert.equal(value.http.auth, isPublic ? 'none' : 'inherit');

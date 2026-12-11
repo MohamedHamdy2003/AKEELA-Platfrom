@@ -47,6 +47,7 @@ const groupOrder = [
   'Drivers',
   'Images',
   'Notifications',
+  'Policies',
   'Health',
 ];
 
@@ -57,6 +58,8 @@ function belongsToRole(path: string, role: SwaggerRole): boolean {
     path === '/api/v1/me/password' ||
     path === '/api/v1/me/device-tokens' ||
     path.startsWith('/api/v1/me/device-tokens/') ||
+    path === '/api/v1/policies' ||
+    path.startsWith('/api/v1/policies/') ||
     path.startsWith('/api/v1/health/')
   )
     return true;
@@ -87,6 +90,8 @@ function feature(path: string): string {
   )
     return 'Notifications';
   if (path === '/api/v1/search') return 'Search';
+  if (path === '/api/v1/policies' || path.includes('/policies'))
+    return 'Policies';
   if (path.startsWith('/api/v1/health/')) return 'Health';
   if (path.endsWith('/image') || path.endsWith('/avatar')) return 'Images';
   if (path.includes('/orders')) return 'Orders';

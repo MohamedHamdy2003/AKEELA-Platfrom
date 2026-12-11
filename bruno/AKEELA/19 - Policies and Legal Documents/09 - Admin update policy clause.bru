@@ -1,0 +1,22 @@
+meta {
+  name: Admin update policy clause
+  type: http
+  seq: 9
+}
+
+patch {
+  url: {{base_url}}/admin/policies/{{policy_id}}/sections/{{section_id}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "title": "شروط استبدال النقاط المحدّثة",
+    "content": "يمكن استبدال النقاط المتراكمة على الطلبات المؤهلة وفق القواعد المعلنة داخل التطبيق."
+  }
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(200); });
+}

@@ -1,0 +1,15 @@
+meta {
+  name: Get public policy by slug
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/policies/{{slug}}
+  body: none
+  auth: none
+}
+
+tests {
+  test("Successful response", function () { expect(res.getStatus()).to.equal(200); });
+}

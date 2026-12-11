@@ -1023,4 +1023,119 @@ export const operations: OperationDoc[] = [
       data: { screen: 'offers' },
     },
   },
+  {
+    method: 'get',
+    path: '/api/v1/policies',
+    tag: '19. Policies and Legal Documents',
+    summary:
+      'List published legal and operational policies for mobile and web clients.',
+    status: 200,
+    model: 'List<PolicySummary>',
+  },
+  {
+    method: 'get',
+    path: '/api/v1/policies/{slug}',
+    tag: '19. Policies and Legal Documents',
+    summary:
+      'Read one published policy by slug including all ordered clauses (sections).',
+    status: 200,
+    model: 'PolicyDetail',
+  },
+  {
+    method: 'get',
+    path: '/api/v1/admin/policies',
+    tag: '19. Policies and Legal Documents',
+    summary: 'List all policies (published and drafts) for Admin management.',
+    status: 200,
+    model: 'List<PolicySummary>',
+  },
+  {
+    method: 'get',
+    path: '/api/v1/admin/policies/{policy_id}',
+    tag: '19. Policies and Legal Documents',
+    summary: 'Read one policy with all ordered clauses for Admin editing.',
+    status: 200,
+    model: 'PolicyDetail',
+  },
+  {
+    method: 'post',
+    path: '/api/v1/admin/policies',
+    tag: '19. Policies and Legal Documents',
+    summary: 'Create a new policy document with optional initial clauses.',
+    status: 201,
+    model: 'PolicyDetail',
+    bodyExample: {
+      slug: 'loyalty-policy',
+      category: 'operational',
+      title: 'سياسة نقاط الولاء',
+      summary: 'توضّح قواعد اكتساب واستبدال نقاط الولاء على الطلبات المؤهلة.',
+      is_active: true,
+      sections: [
+        {
+          title: 'آلية اكتساب النقاط',
+          content:
+            'يكتسب العميل نقاط ولاء تلقائيًا بعد اكتمال تسليم الطلبات المؤهلة.',
+        },
+      ],
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/admin/policies/{policy_id}',
+    tag: '19. Policies and Legal Documents',
+    summary:
+      'Update policy title, summary, category, display_order, or publish status.',
+    status: 200,
+    model: 'PolicyDetail',
+    bodyExample: {
+      title: 'سياسة التوصيل المحدّثة',
+      summary: 'توضّح نطاق التوصيل ورسومه ومسؤوليات الأطراف.',
+      display_order: 4,
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/admin/policies/{policy_id}',
+    tag: '19. Policies and Legal Documents',
+    summary:
+      'Delete a non-system policy and its clauses (store-required system policies are protected).',
+    status: 200,
+    model: 'PolicyDeleteResult',
+  },
+  {
+    method: 'post',
+    path: '/api/v1/admin/policies/{policy_id}/sections',
+    tag: '19. Policies and Legal Documents',
+    summary: 'Add a new ordered clause (section) to a policy.',
+    status: 201,
+    model: 'PolicySection',
+    bodyExample: {
+      title: 'رسوم التوصيل الشفافة',
+      content:
+        'تطبّق منصة أكيلة رسوم توصيل موحّدة قدرها 30.00 جنيه مصري (EGP) وتظهر بوضوح قبل تأكيد الطلب.',
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/admin/policies/{policy_id}/sections/{section_id}',
+    tag: '19. Policies and Legal Documents',
+    summary: 'Update or reorder an existing policy clause.',
+    status: 200,
+    model: 'PolicySection',
+    bodyExample: {
+      title: 'رسوم التوصيل والشفافية',
+      content:
+        'تطبّق منصة أكيلة رسوم توصيل موحّدة قدرها 30.00 جنيه مصري (EGP) بدون أي رسوم خفية.',
+      display_order: 2,
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/admin/policies/{policy_id}/sections/{section_id}',
+    tag: '19. Policies and Legal Documents',
+    summary:
+      'Delete a clause from a policy (system policies retain at least one clause).',
+    status: 200,
+    model: 'PolicySectionDeleteResult',
+  },
 ];

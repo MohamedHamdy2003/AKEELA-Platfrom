@@ -10,6 +10,9 @@ import { ValidationError } from 'class-validator';
 import { ApiError } from './common/http/api-error';
 import { ApiExceptionFilter } from './common/http/api-exception.filter';
 import { registerAccountDeletionPage } from './public-pages/account-deletion.page';
+import { registerLegalPages } from './public-pages/legal.page';
+import { POLICY_SLUG_PATTERN } from './modules/policies/policies.dto';
+import { PoliciesService } from './modules/policies/policies.service';
 import { HttpStatus, INestApplication, ValidationPipe } from '@nestjs/common';
 
 const MANAGED_IMAGE_PATH_PATTERN =
@@ -60,15 +63,38 @@ export function configureApplication(
   express.disable('x-powered-by');
   express.set('trust proxy', trustProxy ? 1 : false);
   registerAccountDeletionPage(express);
+  try {
+    const policiesService = app.get(PoliciesService, { strict: false });
+    if (policiesService) {
+      registerLegalPages(express, policiesService);
+    }
+  } catch {
+    // Minimal unit-test Nest apps without PoliciesModule skip public legal pages.
+  }
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalPipes(
     {
-      transform(value: unknown, metadata: { type: string }) {
+      transform(value: unknown, metadata: { type: string; data?: string }) {
+        if (metadata.type !== 'param') return value;
+        if (metadata.data === 'slug') {
+          if (
+            typeof value !== 'string' ||
+            value.length < 2 ||
+            value.length > 80 ||
+            !POLICY_SLUG_PATTERN.test(value)
+          ) {
+            throw new ApiError(
+              422,
+              'VALIDATION_ERROR',
+              'Enter a valid policy slug.',
+            );
+          }
+          return value;
+        }
         if (
-          metadata.type === 'param' &&
-          (typeof value !== 'string' ||
-            !/^[1-9]\d{0,18}$/.test(value) ||
-            BigInt(value) > 9223372036854775807n)
+          typeof value !== 'string' ||
+          !/^[1-9]\d{0,18}$/.test(value) ||
+          BigInt(value) > 9223372036854775807n
         )
           throw new ApiError(
             422,
