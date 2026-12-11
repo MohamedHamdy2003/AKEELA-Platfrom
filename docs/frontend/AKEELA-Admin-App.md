@@ -127,12 +127,12 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 
 ## 06. Customer Support Phones
 
-| Method | API | Screen action |
-| --- | --- | --- |
-| GET | `/admin/support/phones` | List all customer support phone numbers (active and hidden). |
-| POST | `/admin/support/phones` | Add a new support number (`label`, `phone_number`, `has_whatsapp`, `working_hours`, `is_active`). |
-| PATCH | `/admin/support/phones/{phone_id}` | Edit details, reorder display order, or toggle customer visibility. |
-| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently. |
+| Method | API                                | Screen action                                                                                     |
+| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| GET    | `/admin/support/phones`            | List all customer support phone numbers (active and hidden).                                      |
+| POST   | `/admin/support/phones`            | Add a new support number (`label`, `phone_number`, `has_whatsapp`, `working_hours`, `is_active`). |
+| PATCH  | `/admin/support/phones/{phone_id}` | Edit details, reorder display order, or toggle customer visibility.                               |
+| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently.                                                        |
 
 ## UI and Integration Rules
 
