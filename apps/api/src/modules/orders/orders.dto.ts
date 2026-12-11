@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsDateString,
@@ -11,15 +12,24 @@ import {
 import { QuoteDto } from '../cart/cart.dto';
 import { PaginationQuery } from '../users/admin.dto';
 import { ORDER_STATUSES, OrderStatus } from './entities/order.entity';
+
+const trimNullableNotes = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length ? trimmed : null;
+};
+
 export class CheckoutDto extends QuoteDto {
   @ApiProperty({
     type: 'string',
-    description: 'notes.',
+    description:
+      'Optional order-level delivery/kitchen notes. Whitespace-only input is stored as null.',
     nullable: true,
     maxLength: 10000,
     example: 'Call on arrival',
     required: false,
   })
+  @Transform(trimNullableNotes)
   @ValidateIf((_o, v: unknown) => v !== undefined && v !== null)
   @IsString({ message: 'Enter notes as text.' })
   @MaxLength(10000, { message: 'Notes must be 10,000 characters or fewer.' })

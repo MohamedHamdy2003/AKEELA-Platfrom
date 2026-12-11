@@ -5,6 +5,10 @@ on:
   push:
     branches: [dev]
   workflow_call:
+    outputs:
+      runtime_changed:
+        description: Whether runtime code, Dockerfiles, or deploy config changed
+        value: ${{ jobs.verify.outputs.runtime_changed }}
 permissions:
   contents: read
 concurrency:
@@ -14,6 +18,8 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      runtime_changed: ${{ steps.changes.outputs.runtime }}
     services:
       postgres:
         image: postgres:17

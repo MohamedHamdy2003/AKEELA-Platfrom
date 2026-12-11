@@ -10,6 +10,7 @@ import { AnalyticsRange } from './orders.dto';
 import {
   addDaysIso,
   AnalyticsCache,
+  cairoDateIso,
   resolveCairoAnalyticsWindow,
 } from './analytics-cache';
 
@@ -67,13 +68,16 @@ export class DeliveryAnalyticsService {
 
   async overview(actor: AuthActor, range: AnalyticsRange = '30d') {
     const companyId = await this.assertActiveCompany(actor);
-    return this.cache.getOrLoad(`delivery:${companyId}:${range}`, () =>
-      this.computeOverview(companyId, range),
+    const dayKey = range === 'all' ? 'all' : cairoDateIso();
+    return this.cache.getOrLoad(
+      `delivery:${companyId}:${range}:${dayKey}`,
+      () => this.computeOverview(companyId, range),
     );
   }
 
   private async computeOverview(companyId: string, range: AnalyticsRange) {
     const window = await resolveCairoAnalyticsWindow(this.db, range);
+    const until = window.until ?? null;
     const ordersRepo = this.db.getRepository(Order);
 
     const kpiQuery = (start: Date | null, end: Date | null) => {
@@ -89,15 +93,15 @@ export class DeliveryAnalyticsService {
           'failed_orders',
         )
         .addSelect(
-          "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'delivery_fees_earned',
         )
         .addSelect(
-          "COALESCE(ROUND(AVG(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 2), 0)::numeric(14,2)",
+          "COALESCE(ROUND(AVG(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 2), 0)::numeric(18,2)",
           'avg_delivery_fee',
         )
         .addSelect(
-          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'cod_collected_value',
         )
         .addSelect(
@@ -127,6 +131,9 @@ export class DeliveryAnalyticsService {
     if (window.since) {
       statusQb.andWhere('o.created_at >= :since', { since: window.since });
     }
+    if (until) {
+      statusQb.andWhere('o.created_at < :until', { until });
+    }
 
     const dailyQb = ordersRepo
       .createQueryBuilder('o')
@@ -141,7 +148,7 @@ export class DeliveryAnalyticsService {
       )
       .addSelect("COUNT(*) FILTER (WHERE o.status = 'Failed')::int", 'failed')
       .addSelect(
-        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'delivery_fees',
       )
       .where('o.company_id = :companyId', { companyId })
@@ -154,6 +161,9 @@ export class DeliveryAnalyticsService {
         .orderBy('date', 'ASC');
     } else {
       dailyQb.orderBy('date', 'DESC').limit(90);
+    }
+    if (until) {
+      dailyQb.andWhere('o.created_at < :until', { until });
     }
 
     const hoursQb = ordersRepo
@@ -170,6 +180,9 @@ export class DeliveryAnalyticsService {
     if (window.since) {
       hoursQb.andWhere('o.created_at >= :since', { since: window.since });
     }
+    if (until) {
+      hoursQb.andWhere('o.created_at < :until', { until });
+    }
 
     const driverStatsQb = ordersRepo
       .createQueryBuilder('o')
@@ -183,7 +196,7 @@ export class DeliveryAnalyticsService {
         'failed_orders',
       )
       .addSelect(
-        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'delivery_fees',
       )
       .addSelect(
@@ -196,6 +209,9 @@ export class DeliveryAnalyticsService {
       .groupBy('o.driver_id');
     if (window.since) {
       driverStatsQb.andWhere('o.created_at >= :since', { since: window.since });
+    }
+    if (until) {
+      driverStatsQb.andWhere('o.created_at < :until', { until });
     }
 
     const restQb = ordersRepo
@@ -211,7 +227,7 @@ export class DeliveryAnalyticsService {
         'failed_orders',
       )
       .addSelect(
-        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'delivery_fees',
       )
       .where('o.company_id = :companyId', { companyId })
@@ -221,6 +237,9 @@ export class DeliveryAnalyticsService {
       .limit(5);
     if (window.since) {
       restQb.andWhere('o.created_at >= :since', { since: window.since });
+    }
+    if (until) {
+      restQb.andWhere('o.created_at < :until', { until });
     }
 
     const staleUnassignedCutoff = new Date(Date.now() - 15 * 60 * 1000);
@@ -241,7 +260,7 @@ export class DeliveryAnalyticsService {
         'stale_unassigned',
       )
       .addSelect(
-        "COUNT(*) FILTER (WHERE o.status = 'Picked_Up' AND o.updated_at <= :longTransitCutoff)::int",
+        "COUNT(*) FILTER (WHERE o.status = 'Picked_Up' AND COALESCE(o.picked_up_at, o.updated_at) <= :longTransitCutoff)::int",
         'long_in_transit',
       )
       .where(
@@ -264,7 +283,7 @@ export class DeliveryAnalyticsService {
       .groupBy('o.driver_id');
 
     const [currentRow, prevRow, statusRows, rawDailyRows] = await Promise.all([
-      kpiQuery(window.since, null),
+      kpiQuery(window.since, until),
       window.since && window.prevSince
         ? kpiQuery(window.prevSince, window.since)
         : Promise.resolve(null),

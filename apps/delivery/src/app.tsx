@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { Company, User } from '@akeela/portal/models';
 import type { RealtimeStatus } from '@akeela/portal/realtime';
 import { ArabicDateFields } from '@akeela/portal/arabic-date-fields';
+import { ArabicFields } from '@akeela/portal/arabic-fields';
 import {
   AuthPage,
   ErrorBoundary,
@@ -54,7 +55,9 @@ const currentRoute = () => {
 export function App() {
   return (
     <ErrorBoundary theme="delivery">
-      <DeliveryWorkspace />
+      <ArabicFields>
+        <DeliveryWorkspace />
+      </ArabicFields>
     </ErrorBoundary>
   );
 }
@@ -74,7 +77,11 @@ function DeliveryWorkspace() {
     const change = () => setRoute(currentRoute());
     window.addEventListener('popstate', change);
     window.addEventListener('hashchange', change);
-    api.onSessionEnd = () => setUser(null);
+    api.onSessionEnd = () => {
+      setUser(null);
+      setOrdersStatus('');
+      setStatus('connecting');
+    };
     return () => {
       window.removeEventListener('popstate', change);
       window.removeEventListener('hashchange', change);
@@ -89,7 +96,7 @@ function DeliveryWorkspace() {
       if (!active) return;
       stop = watchOrders({
         baseUrl: base,
-        getToken: () => api.tokenForRealtime(),
+        getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
         changed: () => setRevision((n) => n + 1),
         status: setStatus,
       });
@@ -142,6 +149,12 @@ function DeliveryWorkspace() {
     );
   };
 
+  const forceLocalLogout = () => {
+    api.clearSession();
+    window.history.replaceState(null, '', '/');
+    setRoute('home');
+  };
+
   if (restoring || restoreError)
     return (
       <main
@@ -154,7 +167,18 @@ function DeliveryWorkspace() {
           {restoring ? (
             <Loading />
           ) : (
-            <Failure error={restoreError} retry={retryRestore} />
+            <>
+              <Failure error={restoreError} retry={retryRestore} />
+              <div className="actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={forceLocalLogout}
+                >
+                  تسجيل الخروج والعودة لتسجيل الدخول
+                </button>
+              </div>
+            </>
           )}
         </section>
       </main>
@@ -191,11 +215,7 @@ function DeliveryWorkspace() {
         window.history.replaceState(null, '', '/');
         setRoute('home');
       }}
-      forceLocalLogout={() => {
-        api.clearSession();
-        window.history.replaceState(null, '', '/');
-        setRoute('home');
-      }}
+      forceLocalLogout={forceLocalLogout}
     >
       <Suspense fallback={<Loading />}>
         {route === 'home' && (

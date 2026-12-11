@@ -37,18 +37,31 @@ function ArabicDate({
 }) {
   const [draft, setDraft] = useState(() => parts(value));
   const emitted = useRef(value);
+  const prevMin = useRef(min);
+  const changeRef = useRef(change);
+  changeRef.current = change;
   const hint = useId();
-  useEffect(() => {
-    if (value !== emitted.current) {
-      setDraft(parts(value));
-      emitted.current = value;
-    }
-  }, [value]);
   const year = latinDigits(draft.year);
   const days = draft.month
     ? monthDays(Number(draft.month), Number(year) || 2024)
     : 31;
   const complete = dateValue(draft.day, draft.month, year);
+  useEffect(() => {
+    if (value !== emitted.current) {
+      prevMin.current = min;
+      setDraft(parts(value));
+      emitted.current = value;
+      return;
+    }
+    if (prevMin.current !== min) {
+      prevMin.current = min;
+      const nextEmitted = complete && (!min || complete >= min) ? complete : '';
+      if (nextEmitted !== emitted.current) {
+        emitted.current = nextEmitted;
+        changeRef.current(nextEmitted);
+      }
+    }
+  }, [value, complete, min]);
   const invalidDate =
     !!draft.day && !!draft.month && year.length === 4 && !complete;
   const rangeError = !!complete && !!min && complete < min;

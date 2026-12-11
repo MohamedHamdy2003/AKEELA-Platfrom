@@ -1,21 +1,21 @@
 # Feature 01 — Authentication and My Profile
 
-Implemented scope: the 13 routes in Feature 01 of the root API documents (including Customer self-deletion `DELETE /api/v1/me` and the public Google Play web deletion page `GET /account-deletion`). Features 01–18 are implemented; see [STATUS.md](STATUS.md) for current scope.
+Implemented scope: the 14 routes in Feature 01 of the root API documents (including Customer self-deletion `DELETE /api/v1/me`, credential-authenticated `POST /api/v1/auth/delete-account`, and the public Google Play web deletion page `GET /account-deletion`). Features 01–18 are implemented; see [STATUS.md](STATUS.md) for current scope.
 
 ## Approved decisions
 
-| Item              | Implementation                                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| IDs               | PostgreSQL BIGINT and decimal-string API IDs; UUID session IDs                                              |
-| Registration      | Customer or Restaurant only; one transaction creates the user, matching profile, and verification challenge |
-| Restaurant fields | Required title, address, coordinates, opens_at, closes_at; optional description/mobile image URL            |
-| Email             | Real Gmail SMTP from environment; Mailpit is isolated test mail only; no phone OTP                          |
-| Password          | 8–128 characters with at least one letter and one digit; salted scrypt N=65536, r=8, p=2; no truncation     |
-| Access token      | HS256 JWT; 900-second default; issuer, audience, signature, expiry, account and live session checked        |
-| Refresh session   | 30-day absolute expiry; opaque random token, SHA-256 hash only in DB; rotate once under lock                |
-| OTP               | 6 random digits, purpose/user-bound keyed hash; 600 seconds, 5 attempts, 60-second resend cooldown          |
-| Rate limits       | 60 requests/IP and 10/account per 900 seconds on auth routes; configurable, bounded in-memory counters      |
-| Images            | Image URL fields plus Feature 15 uploads; see IMAGES.md                                                     |
+| Item              | Implementation                                                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| IDs               | PostgreSQL BIGINT and decimal-string API IDs; UUID session IDs                                                                |
+| Registration      | Customer or Restaurant only; one transaction creates the user, matching profile, and verification challenge                   |
+| Restaurant fields | Required title, address, coordinates, opens_at, closes_at; optional description/mobile image URL                              |
+| Email             | Real Gmail SMTP from environment; Mailpit is isolated test mail only; no phone OTP                                            |
+| Password          | 8–128 characters with at least one letter and one digit; salted scrypt N=65536, r=8, p=2 (bounded concurrency); no truncation |
+| Access token      | HS256 JWT; 900-second default; issuer, audience, signature, expiry, account and live session checked                          |
+| Refresh session   | 30-day absolute expiry; opaque random token, SHA-256 hash only in DB; rotate once under lock; higher refresh burst budget     |
+| OTP               | 6 random digits, purpose/user-bound keyed hash; 600 seconds, 5 attempts, 60-second resend cooldown                            |
+| Rate limits       | 60 requests/IP and 10/account per 900s on auth routes (`/auth/logout` exempted; `/auth/refresh` 180/IP); eviction-safe        |
+| Images            | `PATCH /me` accepts text fields (`full_name`, `phone`) only; Feature 15 handles Customer avatar upload/delete; see IMAGES.md  |
 
 Lifetimes and request/OTP limits are environment settings. Password length and six-digit OTP format are part of the API contract. Refresh tokens are currently JSON request/response values, not cookies. Browser sessions use the tab-scoped storage policy below; cookies/CSRF remain a separate transport decision.
 
@@ -40,11 +40,11 @@ The initial migration creates only seven business/auth tables: users, customer_p
 
 Owning modules expose services, and Auth orchestrates their calls with an explicit transaction EntityManager. User-row locks come before challenge/session locks. Password changes/resets revoke all sessions under the same user lock used by login/refresh. Failed OTP attempts commit before the API returns an error; successful verification/reset consumes the code atomically. Sending mail happens after commit, outside database locks.
 
-If registration email delivery fails, the account stays saved and the 201 response asks the user to resend after cooldown. Forgot-password and resend return the same generic message for unknown/ineligible accounts. No code is returned in JSON. New OTPs replace the previous challenge and differ from the previous code.
+If registration email delivery fails, the account stays saved and the 201 response asks the user to resend after cooldown. Outside `NODE_ENV=test`, OTP delivery runs asynchronously after transaction commit so slow SMTP failover cannot block HTTP responses. Forgot-password and resend return the same generic message for unknown/ineligible accounts. No code is returned in JSON. New OTPs replace the previous challenge and differ from the previous code.
 
-Logout revokes the current session immediately, including existing access JWTs. Refresh uses the remaining absolute session lifetime. Concurrent use of one refresh token has one winner; the other request receives 401. Password change also invalidates pending password-reset challenges.
+Logout is exempt from `AuthRateLimitGuard` and revokes the current session immediately, including existing access JWTs. Refresh uses the remaining absolute session lifetime. Concurrent use of one refresh token has one winner; the other request receives 401. Password change returns `401 INVALID_CURRENT_PASSWORD` on a wrong current password (distinct from session expiry `UNAUTHORIZED`) and invalidates pending password-reset challenges. Password reset verifies `is_verified` automatically once the email OTP succeeds and acquires the user row lock before updating password/sessions.
 
-Customer self-deletion (`DELETE /api/v1/me`, plus public bilingual web form at `GET /account-deletion` for Google Play / App Store compliance) requires the current password, is rate-limited by `AuthRateLimitGuard`, rejects non-Customer roles (`403`) and accounts with active orders (`Pending`/`Accepted`/`Picked_Up`, `409 ACTIVE_ORDER_EXISTS`), immediately removes carts, saved addresses, FCM device tokens, managed avatar files, OTP challenges, and all auth sessions, and either hard-deletes zero-order customer records or irreversibly anonymizes PII (`deleted_at` stamped, email/phone freed for future registration, Admin reactivation blocked with `409`) when historical orders exist.
+Customer self-deletion (`DELETE /api/v1/me`, credential-authenticated `POST /api/v1/auth/delete-account`, plus the public bilingual web form at `GET /account-deletion` for Google Play / App Store compliance) requires the current password, is rate-limited by `AuthRateLimitGuard`, rejects non-Customer roles (`403`) and accounts with active orders (`Pending`/`Accepted`/`Picked_Up`, `409 ACTIVE_ORDER_EXISTS`), immediately removes carts, saved addresses, FCM device tokens, managed avatar files, OTP challenges, and all auth sessions, and either hard-deletes zero-order customer records or irreversibly anonymizes PII (`deleted_at` stamped, email/phone freed for future registration, Admin list excludes deleted rows by default, Admin reactivation blocked with `409`) when historical orders exist.
 
 Pending/Suspended restaurant owners with verified email and active accounts may log in and GET `/me`. PATCH `/me` is denied unless activation is Active, checked from PostgreSQL even for old sessions. Restaurant profile/dashboard routes are implemented; Pending/Suspended owners may read but cannot edit profiles.
 

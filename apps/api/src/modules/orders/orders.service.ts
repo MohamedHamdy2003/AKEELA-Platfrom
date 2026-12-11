@@ -29,13 +29,17 @@ export class OrdersService {
     private readonly events: OrderEventsGateway,
     private readonly notifications: NotificationsService,
   ) {}
-  private async announce(order: Order, event: OrderEvent) {
-    try {
-      await this.events.notify(event, order);
-      void this.notifications.notifyOrderEvent(event, order);
-    } catch {
+  private announce(
+    order: Order,
+    event: OrderEvent,
+    previousStatus?: OrderStatus,
+  ) {
+    // Dispatch Socket.IO and FCM push notifications independently so DB hiccups
+    // in one channel never delay or drop the other.
+    void this.events.notify(event, order).catch(() => {
       this.events.reportFailure();
-    }
+    });
+    void this.notifications.notifyOrderEvent(event, order, previousStatus);
   }
   private summary(order: Order) {
     return {
@@ -207,12 +211,19 @@ export class OrdersService {
   private async scope(actor: AuthActor, m: EntityManager, lock = false) {
     if (!['Restaurant', 'Delivery_Company', 'Admin'].includes(actor.role))
       throw new ApiError(403, 'FORBIDDEN', 'Order management access required.');
-    const account = await this.users.byId(actor.userId, m, lock);
+    // Use FOR SHARE ('share') instead of FOR UPDATE for read-only authority checks
+    // so concurrent transitions on distinct orders are not serialized globally on one user/restaurant row.
+    const account = await this.users.byId(
+      actor.userId,
+      m,
+      lock ? 'share' : false,
+    );
     if (
       !account ||
       account.role !== actor.role ||
       !account.is_active ||
-      !account.email_verified_at
+      !account.email_verified_at ||
+      account.deleted_at !== null
     )
       throw new ApiError(
         403,
@@ -221,7 +232,11 @@ export class OrdersService {
       );
     if (actor.role === 'Restaurant')
       return {
-        restId: await this.restaurants.forOrderHandling(actor.userId, m, lock),
+        restId: await this.restaurants.forOrderHandling(
+          actor.userId,
+          m,
+          lock ? 'share' : false,
+        ),
         companyId: null,
       };
     if (actor.role === 'Delivery_Company') {
@@ -349,19 +364,22 @@ export class OrdersService {
             .setLock('pessimistic_write')
             .getOne();
           if (!order) throw new ApiError(404, 'NOT_FOUND', 'Order not found.');
+          const previousStatus = order.status;
           const before = [order.status, order.company_id, order.driver_id].join(
             ':',
           );
           await work(order, m);
           return {
             order,
+            previousStatus,
             state: this.state(order),
             changed:
               before !==
               [order.status, order.company_id, order.driver_id].join(':'),
           };
         });
-        if (result.changed) void this.announce(result.order, 'order.updated');
+        if (result.changed)
+          this.announce(result.order, 'order.updated', result.previousStatus);
         return result.state;
       } catch (error) {
         const code = (error as { driverError?: { code?: string } }).driverError
@@ -413,6 +431,9 @@ export class OrdersService {
         driverId,
         m,
       );
+      if (order.status !== 'Picked_Up') {
+        order.picked_up_at = order.picked_up_at ?? new Date();
+      }
       order.status = 'Picked_Up';
       await m.getRepository(Order).save(order);
     });
@@ -431,10 +452,15 @@ export class OrdersService {
         throw new ApiError(
           409,
           'DRIVER_REQUIRED',
-          'Assign an active driver before pickup.',
+          pickup
+            ? 'Assign an active driver before pickup.'
+            : 'Assign an active driver before delivery.',
         );
       await this.delivery.driverForOrder(order.company_id!, order.driver_id, m);
       if (pickup && order.status === 'Picked_Up') return; // already transitioned
+      if (pickup) {
+        order.picked_up_at = order.picked_up_at ?? new Date();
+      }
       order.status = pickup ? 'Picked_Up' : 'Delivered';
       await m.getRepository(Order).save(order);
     });

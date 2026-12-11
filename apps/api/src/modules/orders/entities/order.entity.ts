@@ -21,9 +21,17 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 @Entity('orders')
 @Index('uq_orders_rest_order', ['rest_id', 'order_id'], { unique: true })
 @Index('ix_orders_customer_created', ['customer_id', 'created_at', 'order_id'])
-@Index('ix_orders_rest_status', ['rest_id', 'status', 'created_at'])
+@Index('ix_orders_customer_status_created', [
+  'customer_id',
+  'status',
+  'created_at',
+  'order_id',
+])
+@Index('ix_orders_rest_status', ['rest_id', 'status', 'created_at', 'order_id'])
 @Index('ix_orders_rest_created_id', ['rest_id', 'created_at', 'order_id'])
-@Index('ix_orders_company_driver', ['company_id', 'driver_id'])
+@Index('ix_orders_company_driver', ['company_id', 'driver_id'], {
+  where: 'driver_id IS NOT NULL',
+})
 @Index('ix_orders_status_created_id', ['status', 'created_at', 'order_id'])
 @Index('ix_orders_created_id', ['created_at', 'order_id'])
 @Index(
@@ -38,7 +46,7 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
     where: 'company_id IS NOT NULL',
   },
 )
-@Index('ix_orders_picked_up_updated', ['updated_at'], {
+@Index('ix_orders_picked_up_at', ['picked_up_at', 'updated_at'], {
   where: "status = 'Picked_Up'",
 })
 @ForeignKey('customer_profiles', ['customer_id'], ['user_id'], {
@@ -86,6 +94,7 @@ export class Order {
   @Column({ type: 'decimal', precision: 12, scale: 2 }) delivery_fee!: string;
   @Column({ type: 'decimal', precision: 12, scale: 2 }) total_price!: string;
   @Column({ type: 'text', nullable: true }) notes!: string | null;
+  @Column({ type: 'timestamptz', nullable: true }) picked_up_at!: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at!: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at!: Date;
 }

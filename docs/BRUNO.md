@@ -1,6 +1,6 @@
 # Bruno API Collection
 
-The Git-managed collection lives at `bruno/AKEELA`. It contains 96 implemented requests across 17 folders (`01–16` and `18`; section 17 is Socket.IO realtime with no HTTP routes). New implemented features get the same numbered folder names as the API specifications; do not add runnable placeholders for unimplemented endpoints.
+The Git-managed collection lives at `bruno/AKEELA`. It contains 99 implemented requests across 17 folders (`01–16` and `18`; section 17 is Socket.IO realtime with no HTTP routes). New implemented features get the same numbered folder names as the API specifications; do not add runnable placeholders for unimplemented endpoints.
 
 ## Open the project collection
 
@@ -14,7 +14,7 @@ The collection follows the current branch of the same repository as the backend.
 2. Open the active environment in Bruno and fill `email`, `phone`, `full_name`, and `password` directly in Bruno's Environment panel. Sensitive fields (`password`, `new_password`, `verification_otp`, `reset_otp`) are marked as Bruno secret variables (`vars:secret`), so Bruno stores their values locally without writing them into Git-tracked `.bru` files. New passwords need 8–128 characters, including a letter and a digit. Gmail SMTP credentials belong only in backend `.env`.
 3. Run customer registration or restaurant registration with a new email/phone. Then enter `verification_otp` from the received email and run Verify email.
 4. Run Login. It saves `access_token` and `refresh_token` as runtime variables; protected requests inherit Bearer auth. Refresh rotates both runtime values.
-5. Use Get me / Update me. For password recovery, run Forgot password, enter `reset_otp`, then Reset password. For password change/reset, fill `new_password` and update `password` afterward.
+5. Use Get me / Update me (`full_name` and `phone` only). Folder 01 also includes Customer self-deletion (`13 - Delete me`, `14 - Delete account by credentials`). For password recovery, run Forgot password, enter `reset_otp`, then Reset password. For password change/reset, fill `new_password` and update `password` afterward. Creation requests (`Create menu category`, `Create product`, `Create addon`, `Create offer`, `Create account`, `Register restaurant`) capture created IDs into runtime variables (`cat_id`, `prod_id`, `addon_id`, `offer_id`, `rest_id`, `user_id`, `company_id`) automatically via `bru.setVar`.
 
 Run requests individually. A full collection run is not a signup-to-delivery scenario: OTP entry is manual, customer/restaurant signup are alternatives, and Logout/Reset/Change password revoke sessions. Tests show expected success statuses; intended validation/activation errors will fail those success assertions.
 
@@ -38,4 +38,4 @@ Folders 11 and 12 contain the ten implemented cart/order requests. Use Customer 
 
 Folders 13 and 14 cover restaurant orders, delivery company operations, Admin order monitoring/failure, status counts, and analytics. Set `DEFAULT_DELIVERY_COMPANY_ID` in the backend environment to the real company profile ID and restart the backend before acceptance. Use the restaurant login for folder 13, Admin for the Admin routes in folder 14, and the assigned company for company routes. Reuse runtime `order_id` from checkout and `driver_id` from company driver creation. Actions are state-specific; run them individually.
 
-Folder 15 uses multipart uploads. Choose a local JPEG/PNG/WebP in its `file` field (replace the empty picker); do not set a `Content-Type` boundary manually. Use Customer login for avatar and Active owner login for restaurant/product/offer images. Product/offer IDs are runtime variables. Folder 16 health requests need no authentication. Folder 18 covers FCM device token registration/removal (any authenticated user) and Admin push notification dispatch.
+Folder 15 covers multipart uploads (`01`–`04`) and Customer avatar deletion (`05 - Delete Customer Avatar`). For uploads, choose a local JPEG/PNG/WebP in the `file` field (replace the empty picker); do not set a `Content-Type` boundary manually. Use Customer login for avatar upload/delete and Active owner login for restaurant/product/offer images. Product/offer IDs are runtime variables. Folder 16 health requests need no authentication. Folder 18 covers FCM device token registration/removal (any authenticated user) and Admin push notification dispatch.

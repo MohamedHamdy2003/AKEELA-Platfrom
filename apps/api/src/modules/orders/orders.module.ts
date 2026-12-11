@@ -11,7 +11,9 @@ import { RestaurantAnalyticsService } from './restaurant-analytics.service';
 import { RestaurantAnalyticsController } from './restaurant-analytics.controller';
 import { CatalogModule } from '../catalog/catalog.module';
 import { UsersModule } from '../users/users.module';
+import { UsersService } from '../users/users.service';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
+import { RestaurantsService } from '../restaurants/restaurants.service';
 import { DeliveryModule } from '../delivery/delivery.module';
 import { RestaurantOrdersController } from './restaurant-orders.controller';
 import { AdminOrdersController } from './admin-orders.controller';
@@ -54,12 +56,27 @@ import { CustomerOrdersController } from './customer-orders.controller';
 export class OrdersModule implements OnModuleInit {
   constructor(
     private readonly auth: AuthService,
+    private readonly users: UsersService,
+    private readonly restaurants: RestaurantsService,
     private readonly orders: OrdersService,
+    private readonly events: OrderEventsGateway,
   ) {}
 
   onModuleInit(): void {
     this.auth.registerCustomerOrderSummary((customerId, manager) =>
       this.orders.customerOrderSummary(customerId, manager),
+    );
+    this.auth.registerSessionRevokedHook((sessionId) =>
+      this.events.disconnectSession(sessionId),
+    );
+    this.auth.registerUserRevokedHook((userId) =>
+      this.events.disconnectUser(userId),
+    );
+    this.users.registerUserRevokedHook((userId) =>
+      this.events.disconnectUser(userId),
+    );
+    this.restaurants.registerRestaurantSuspendedHook((restId) =>
+      this.events.disconnectRestaurant(restId),
     );
   }
 }

@@ -14,6 +14,7 @@ import {
   addDaysIso,
   AnalyticsCache,
   type AnalyticsWindow,
+  cairoDateIso,
   resolveCairoAnalyticsWindow,
   resolveCustomCairoWindow,
 } from './analytics-cache';
@@ -80,7 +81,8 @@ export class RestaurantAnalyticsService {
 
   async overview(actor: AuthActor, range: AnalyticsRange = '30d') {
     const restId = await this.assertActiveRestaurant(actor);
-    return this.cache.getOrLoad(`restaurant:${restId}:${range}`, () =>
+    const dayKey = range === 'all' ? 'all' : cairoDateIso();
+    return this.cache.getOrLoad(`restaurant:${restId}:${range}:${dayKey}`, () =>
       this.computeOverview(restId, range),
     );
   }
@@ -147,7 +149,7 @@ export class RestaurantAnalyticsService {
           'Custom date range cannot exceed 366 days.',
         );
       }
-      const cacheKey = `admin-rest:${restId}:custom:${query.date_from}:${query.date_to}`;
+      const cacheKey = `restaurant:${restId}:custom:${query.date_from}:${query.date_to}`;
       return this.cache.getOrLoad(cacheKey, async () => {
         const customWindow = await resolveCustomCairoWindow(
           this.db,
@@ -158,7 +160,8 @@ export class RestaurantAnalyticsService {
       });
     }
     const range: AnalyticsRange = query.range ?? '30d';
-    return this.cache.getOrLoad(`admin-rest:${restId}:${range}`, () =>
+    const dayKey = range === 'all' ? 'all' : cairoDateIso();
+    return this.cache.getOrLoad(`restaurant:${restId}:${range}:${dayKey}`, () =>
       this.computeOverview(restId, range),
     );
   }
@@ -195,19 +198,19 @@ export class RestaurantAnalyticsService {
           'accepted_orders',
         )
         .addSelect(
-          "COALESCE(SUM(o.total_price - o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.total_price - o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'food_revenue',
         )
         .addSelect(
-          "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'delivery_fees_total',
         )
         .addSelect(
-          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+          "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
           'gross_gmv',
         )
         .addSelect(
-          "COALESCE(ROUND(AVG(o.total_price - o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 2), 0)::numeric(14,2)",
+          "COALESCE(ROUND(AVG(o.total_price - o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 2), 0)::numeric(18,2)",
           'avg_order_value',
         )
         .addSelect(
@@ -238,7 +241,7 @@ export class RestaurantAnalyticsService {
         .innerJoin(OrderItem, 'oi', 'oi.order_item_id = oia.order_item_id')
         .innerJoin(Order, 'o', 'o.order_id = oi.order_id')
         .select(
-          'COALESCE(SUM(oia.subtotal), 0)::numeric(14,2)',
+          'COALESCE(SUM(oia.subtotal), 0)::numeric(18,2)',
           'addons_revenue',
         )
         .where("o.rest_id = :restId AND o.status = 'Delivered'", { restId });
@@ -304,15 +307,15 @@ export class RestaurantAnalyticsService {
         'delivered',
       )
       .addSelect(
-        "COALESCE(SUM(o.total_price - o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.total_price - o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'food_revenue',
       )
       .addSelect(
-        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.delivery_fee) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'delivery_fees',
       )
       .addSelect(
-        "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(14,2)",
+        "COALESCE(SUM(o.total_price) FILTER (WHERE o.status = 'Delivered'), 0)::numeric(18,2)",
         'gross_gmv',
       )
       .where('o.rest_id = :restId', { restId })
@@ -355,12 +358,15 @@ export class RestaurantAnalyticsService {
       .select('oi.prod_id', 'prod_id')
       .addSelect('oi.offer_id', 'offer_id')
       .addSelect('oi.item_name', 'item_name')
-      .addSelect('COALESCE(SUM(oi.quantity), 0)::int', 'units_sold')
-      .addSelect('COALESCE(SUM(oi.subtotal), 0)::numeric(14,2)', 'revenue')
+      .addSelect('COALESCE(SUM(oi.quantity), 0)::bigint', 'units_sold')
+      .addSelect('COALESCE(SUM(oi.subtotal), 0)::numeric(18,2)', 'revenue')
       .where("o.rest_id = :restId AND o.status = 'Delivered'", { restId })
       .groupBy('oi.prod_id')
       .addGroupBy('oi.offer_id')
-      .addGroupBy('oi.item_name');
+      .addGroupBy('oi.item_name')
+      .orderBy('SUM(oi.subtotal)', 'DESC')
+      .addOrderBy('SUM(oi.quantity)', 'DESC')
+      .limit(5000);
     if (window.since) {
       itemsQb.andWhere('o.created_at >= :since', { since: window.since });
     }
@@ -374,8 +380,8 @@ export class RestaurantAnalyticsService {
       .innerJoin(OrderItem, 'oi', 'oi.order_item_id = oia.order_item_id')
       .innerJoin(Order, 'o', 'o.order_id = oi.order_id')
       .select('oia.addon_name', 'addon_name')
-      .addSelect('COALESCE(SUM(oia.quantity), 0)::int', 'units_sold')
-      .addSelect('COALESCE(SUM(oia.subtotal), 0)::numeric(14,2)', 'revenue')
+      .addSelect('COALESCE(SUM(oia.quantity), 0)::bigint', 'units_sold')
+      .addSelect('COALESCE(SUM(oia.subtotal), 0)::numeric(18,2)', 'revenue')
       .where("o.rest_id = :restId AND o.status = 'Delivered'", { restId })
       .groupBy('oia.addon_name')
       .orderBy('SUM(oia.subtotal)', 'DESC')
@@ -440,12 +446,12 @@ export class RestaurantAnalyticsService {
         prod_id: string | null;
         offer_id: string | null;
         item_name: string;
-        units_sold: number;
+        units_sold: string | number;
         revenue: string;
       }>(),
       topAddonsQb.getRawMany<{
         addon_name: string;
-        units_sold: number;
+        units_sold: string | number;
         revenue: string;
       }>(),
       liveAlertsQb.getRawOne<{

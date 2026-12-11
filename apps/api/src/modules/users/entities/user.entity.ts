@@ -16,6 +16,21 @@ import { Account, Role } from '../account.types';
   where:
     "role = 'Restaurant' AND is_active = true AND email_verified_at IS NOT NULL",
 })
+@Index('uq_users_single_admin', ['role'], {
+  unique: true,
+  where: "role = 'Admin'",
+})
+@Index('ix_users_active_role_created_id', ['role', 'created_at', 'user_id'], {
+  where: 'deleted_at IS NULL',
+})
+@Index(
+  'ix_users_active_flag_created_id',
+  ['is_active', 'created_at', 'user_id'],
+  { where: 'deleted_at IS NULL' },
+)
+@Index('ix_users_active_created_id', ['created_at', 'user_id'], {
+  where: 'deleted_at IS NULL',
+})
 @Unique('uq_users_email', ['email'])
 @Unique('uq_users_phone', ['phone_number'])
 @Unique('uq_users_id_role', ['user_id', 'role'])
@@ -24,6 +39,10 @@ import { Account, Role } from '../account.types';
   "role IN ('Customer','Restaurant','Delivery_Company','Admin')",
 )
 @Check('ck_users_email_normalized', 'email = lower(btrim(email))')
+@Check(
+  'ck_users_deleted_state',
+  'deleted_at IS NULL OR (is_active = false AND email_verified_at IS NULL)',
+)
 export class User implements Account {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' }) user_id!: string;
   @Column({ type: 'varchar', length: 150 }) full_name!: string;

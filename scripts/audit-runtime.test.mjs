@@ -1,32 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewAudit } from './audit-runtime.mjs';
-const source = {
-  name: 'picomatch',
+const highAdvisory = {
+  name: 'example-pkg',
   severity: 'high',
-  url: 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf',
+  url: 'https://github.com/advisories/GHSA-example',
+};
+const lowAdvisory = {
+  name: 'example-low',
+  severity: 'low',
+  url: 'https://github.com/advisories/GHSA-low',
 };
 const report = (via) => ({
   metadata: {},
-  vulnerabilities: { picomatch: { via }, typeorm: { via: ['picomatch'] } },
+  vulnerabilities: { example: { via }, parent: { via: ['example'] } },
 });
-test('audit exception is narrow, expires, and never hides new findings', () => {
-  assert.equal(
-    reviewAudit(report([source]), new Date('2026-11-18')).accepted,
-    true,
-  );
-  assert.equal(
-    reviewAudit(report([source]), new Date('2026-12-19')).blocked.length,
-    1,
-  );
-  assert.equal(
-    reviewAudit(
-      report([source, { ...source, url: 'https://github.com/advisories/NEW' }]),
-      new Date('2026-11-18'),
-    ).blocked.length,
-    1,
-  );
-  assert.equal(reviewAudit(report([]), new Date('2026-11-18')).accepted, false);
+test('runtime audit blocks moderate/high/critical advisories and rejects corrupt reports', () => {
+  assert.equal(reviewAudit(report([highAdvisory])).blocked.length, 1);
+  assert.equal(reviewAudit(report([lowAdvisory])).blocked.length, 0);
+  assert.equal(reviewAudit(report([])).blocked.length, 0);
   assert.throws(() => reviewAudit({ error: 'network error' }));
   assert.throws(() =>
     reviewAudit({ metadata: {}, vulnerabilities: { a: { via: ['missing'] } } }),

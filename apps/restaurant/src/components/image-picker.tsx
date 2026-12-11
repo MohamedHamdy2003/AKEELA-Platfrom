@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Upload, X } from 'lucide-react';
 import { Picture } from './ui';
 
 export function ImagePicker({
@@ -13,11 +13,13 @@ export function ImagePicker({
   onFile: (file: File | null) => void;
   uploading?: boolean;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!file) {
       setPreview(null);
+      if (inputRef.current) inputRef.current.value = '';
       return;
     }
     const url = URL.createObjectURL(file);
@@ -35,30 +37,47 @@ export function ImagePicker({
           </div>
         )}
         <p>JPEG، PNG أو WebP — حتى 5MB</p>
-        <label className="button secondary upload-label">
-          <Upload size={17} />
-          اختيار صورة
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={(event) => {
-              const selected = event.target.files?.[0];
-              if (!selected) return;
-              if (
-                !['image/jpeg', 'image/png', 'image/webp'].includes(
-                  selected.type,
-                ) ||
-                selected.size > 5 * 1024 * 1024
-              ) {
-                setError('اختر صورة JPEG أو PNG أو WebP لا تتجاوز 5MB.');
-                event.target.value = '';
-                return;
-              }
-              setError('');
-              onFile(selected);
-            }}
-          />
-        </label>
+        <div className="image-picker-actions">
+          <label className="button secondary upload-label">
+            <Upload size={17} />
+            اختيار صورة
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => {
+                const selected = event.target.files?.[0];
+                if (!selected) return;
+                if (
+                  !['image/jpeg', 'image/png', 'image/webp'].includes(
+                    selected.type,
+                  ) ||
+                  selected.size > 5 * 1024 * 1024
+                ) {
+                  setError('اختر صورة JPEG أو PNG أو WebP لا تتجاوز 5MB.');
+                  onFile(null);
+                  event.target.value = '';
+                  return;
+                }
+                setError('');
+                onFile(selected);
+              }}
+            />
+          </label>
+          {file && !uploading && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setError('');
+                onFile(null);
+              }}
+            >
+              <X size={15} aria-hidden="true" />
+              إلغاء الاختيار
+            </button>
+          )}
+        </div>
         {file && <small>{file.name} · تُرفع بعد حفظ البيانات.</small>}
         {error && (
           <p role="alert" className="field-error">

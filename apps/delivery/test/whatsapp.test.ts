@@ -54,6 +54,7 @@ test('normalizeWhatsAppPhone normalizes Egyptian, international, and Arabic-digi
   assert.equal(normalizeWhatsAppPhone('0020 100-000-0011'), '201000000011');
   assert.equal(normalizeWhatsAppPhone('01000000011'), '201000000011');
   assert.equal(normalizeWhatsAppPhone('٠١١٢٣٤٥٦٧٨٩'), '201123456789');
+  assert.equal(normalizeWhatsAppPhone('۰۱۰۱۲۳۴۵۶۷۸'), '201012345678');
   assert.equal(normalizeWhatsAppPhone('+966501234567'), '966501234567');
   assert.equal(normalizeWhatsAppPhone('abc'), null);
   assert.equal(normalizeWhatsAppPhone('123'), null);

@@ -9,9 +9,14 @@ import { validate } from 'class-validator';
 import express from 'express';
 import request from 'supertest';
 import { AuthService } from '../src/modules/auth/auth.service';
-import { DeleteMeDto } from '../src/modules/auth/auth.dto';
+import {
+  DeleteAccountDto,
+  DeleteMeDto,
+  PatchMeDto,
+} from '../src/modules/auth/auth.dto';
 import { AuthChallenge } from '../src/modules/auth/entities/auth-challenge.entity';
 import { AuthSession } from '../src/modules/auth/entities/auth-session.entity';
+import { ImagesCleanupService } from '../src/modules/images/images-cleanup.service';
 import { registerAccountDeletionPage } from '../src/public-pages/account-deletion.page';
 import { ApiError } from '../src/common/http/api-error';
 import type { Account } from '../src/modules/users/account.types';
@@ -73,6 +78,8 @@ function buildAuthHarness(options: {
   };
   const users = {
     byId: async () => account,
+    byEmail: async (email: string) =>
+      account && account.email === email ? account : null,
     update: async (_id: string, fields: Record<string, unknown>) => {
       calls.push('anonymizeUser');
       updatedFields = fields;
@@ -89,6 +96,8 @@ function buildAuthHarness(options: {
       user_id: account?.user_id ?? '42',
       cus_avatar_url: options.avatarUrl ?? null,
     }),
+    isAvatarReferenced: async () => false,
+    referencedAvatarUrls: async () => [],
     deleteAllAddresses: async () => {
       calls.push('deleteAddresses');
     },
@@ -97,6 +106,7 @@ function buildAuthHarness(options: {
     },
     setAvatar: async (_id: string, url: string | null) => {
       calls.push(`setAvatar:${String(url)}`);
+      return options.avatarUrl ?? null;
     },
   };
   const cart = {
@@ -113,11 +123,22 @@ function buildAuthHarness(options: {
     verifyPassword: async () => options.passwordValid ?? true,
   };
   const config = {
-    get: (key: string) =>
-      key === 'IMAGE_STORAGE_PATH'
-        ? (options.imageStoragePath ?? tmpdir())
-        : undefined,
+    get: (key: string) => {
+      if (key === 'IMAGE_STORAGE_PATH') {
+        return options.imageStoragePath ?? tmpdir();
+      }
+      if (key === 'PUBLIC_BASE_URL') {
+        return 'https://api.akeelaonline.tech';
+      }
+      return undefined;
+    },
   };
+  const imagesCleanup = new ImagesCleanupService(
+    config as never,
+    customers as never,
+    { isImageReferenced: async () => false } as never,
+    { isImageReferenced: async () => false } as never,
+  );
   const service = new AuthService(
     db as never,
     users as never,
@@ -130,6 +151,7 @@ function buildAuthHarness(options: {
     {} as never,
     {} as never,
     config as never,
+    imagesCleanup,
   );
   if (options.orderSummary) {
     service.registerCustomerOrderSummary(async () => options.orderSummary!);
@@ -161,6 +183,33 @@ test('DeleteMeDto requires non-empty password and rejects unknown fields', async
   assert.ok(
     (await validate(extra, { whitelist: true, forbidNonWhitelisted: true }))
       .length > 0,
+  );
+
+  const validCredDelete = plainToInstance(DeleteAccountDto, {
+    email: ' CUST@EXAMPLE.COM ',
+    password: 'Password123',
+  });
+  assert.deepEqual(
+    await validate(validCredDelete, {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    }),
+    [],
+  );
+  assert.equal(validCredDelete.email, 'cust@example.com');
+
+  // PatchMeDto no longer accepts cus_avatar_url (avatars use PUT/DELETE /customer/avatar).
+  const patchWithAvatar = plainToInstance(PatchMeDto, {
+    full_name: 'Ahmed',
+    cus_avatar_url: 'https://evil.example/images/stolen.webp',
+  });
+  assert.ok(
+    (
+      await validate(patchWithAvatar, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      })
+    ).length > 0,
   );
 });
 
@@ -228,9 +277,9 @@ test('AuthService.deleteMe hard-deletes zero-order customer and unlinks managed 
       'lockCustomer',
       'clearCart',
       'deleteAddresses',
+      'deleteSessions',
       'deleteDeviceTokens',
       'deleteChallenges',
-      'deleteSessions',
       'deleteProfile',
       'deleteUser',
     ]);
@@ -252,9 +301,9 @@ test('AuthService.deleteMe anonymizes PII and preserves historical order referen
     'lockCustomer',
     'clearCart',
     'deleteAddresses',
+    'deleteSessions',
     'deleteDeviceTokens',
     'deleteChallenges',
-    'deleteSessions',
     'setAvatar:null',
     'anonymizeUser',
   ]);
@@ -286,7 +335,7 @@ test('GET /account-deletion serves public bilingual CSP-hardened HTML page', asy
   assert.ok(nonceMatch1);
   assert.ok(arRes.text.includes('AKEELA'));
   assert.ok(arRes.text.includes('lang="ar" dir="rtl"'));
-  assert.ok(arRes.text.includes('/api/v1/me'));
+  assert.ok(arRes.text.includes('/api/v1/auth/delete-account'));
   assert.ok(!arRes.text.includes('style="'));
 
   const enRes = await request(app)
@@ -296,4 +345,25 @@ test('GET /account-deletion serves public bilingual CSP-hardened HTML page', asy
   const csp2 = enRes.headers['content-security-policy'] ?? '';
   const nonceMatch2 = csp2.match(/script-src 'nonce-([^']+)'/);
   assert.ok(nonceMatch2 && nonceMatch2[1] !== nonceMatch1[1]);
+});
+
+test('AuthService.deleteAccountByCredentials deletes unverified Customer accounts without requiring login', async () => {
+  const { service, calls } = buildAuthHarness({
+    account: makeCustomerAccount({ email_verified_at: null }),
+    orderSummary: { activeCount: 0, totalCount: 0 },
+  });
+  await service.deleteAccountByCredentials({
+    email: 'cust@example.com',
+    password: 'Password123',
+  });
+  assert.deepEqual(calls, [
+    'lockCustomer',
+    'clearCart',
+    'deleteAddresses',
+    'deleteSessions',
+    'deleteDeviceTokens',
+    'deleteChallenges',
+    'deleteProfile',
+    'deleteUser',
+  ]);
 });

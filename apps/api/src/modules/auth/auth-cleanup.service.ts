@@ -7,18 +7,19 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { Environment } from '../../config/environment';
-import { AuthSession } from './entities/auth-session.entity';
-import { AuthChallenge } from './entities/auth-challenge.entity';
 
 const FIRST_RUN_DELAY_MS = 5 * 60 * 1000;
 const RUN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const CHALLENGE_RETENTION_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_BATCH_SIZE = 1_000;
+const MAX_BATCHES_PER_TABLE = 50;
 
 @Injectable()
 export class AuthCleanupService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuthCleanupService.name);
   private timer?: NodeJS.Timeout;
+  private stopped = false;
 
   constructor(
     private readonly db: DataSource,
@@ -28,6 +29,7 @@ export class AuthCleanupService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     if (this.config.get('NODE_ENV', { infer: true }) === 'test') return;
     this.timer = setTimeout(() => {
+      if (this.stopped) return;
       void this.cleanupExpired();
       this.timer = setInterval(() => {
         void this.cleanupExpired();
@@ -38,42 +40,63 @@ export class AuthCleanupService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.stopped = true;
     if (this.timer) {
       clearTimeout(this.timer);
       clearInterval(this.timer);
     }
   }
 
+  private async deleteBatched(sql: string, params: unknown[]): Promise<number> {
+    let total = 0;
+    for (let i = 0; i < MAX_BATCHES_PER_TABLE; i += 1) {
+      if (this.stopped) break;
+      const rows = (await this.db.query(sql, [
+        ...params,
+        CLEANUP_BATCH_SIZE,
+      ])) as Array<{ deleted: number }>;
+      const count = Number(rows[0]?.deleted ?? 0);
+      total += count;
+      if (count < CLEANUP_BATCH_SIZE) break;
+    }
+    return total;
+  }
+
   async cleanupExpired(): Promise<{ sessions: number; challenges: number }> {
+    if (this.stopped) return { sessions: 0, challenges: 0 };
     try {
       const sessionCutoff = new Date(Date.now() - SESSION_RETENTION_MS);
       const challengeCutoff = new Date(Date.now() - CHALLENGE_RETENTION_MS);
-      // Run the two auth_sessions deletes sequentially so overlapping rows
-      // (both expired and revoked) cannot trigger PostgreSQL 40P01 deadlocks.
-      const expiredSessionsResult = await this.db
-        .createQueryBuilder()
-        .delete()
-        .from(AuthSession)
-        .where('expires_at < :cutoff', { cutoff: sessionCutoff })
-        .execute();
-      const revokedSessionsResult = await this.db
-        .createQueryBuilder()
-        .delete()
-        .from(AuthSession)
-        .where('revoked_at IS NOT NULL AND revoked_at < :cutoff', {
-          cutoff: sessionCutoff,
-        })
-        .execute();
-      const challengesResult = await this.db
-        .createQueryBuilder()
-        .delete()
-        .from(AuthChallenge)
-        .where('expires_at < :cutoff', { cutoff: challengeCutoff })
-        .execute();
-      const sessions =
-        (expiredSessionsResult.affected ?? 0) +
-        (revokedSessionsResult.affected ?? 0);
-      const challenges = challengesResult.affected ?? 0;
+      // Run batched deletes sequentially under 10s statement_timeout so large
+      // backlogs always make incremental progress without overlapping 40P01 deadlocks.
+      const expiredSessions = await this.deleteBatched(
+        `WITH batch AS (
+           SELECT ctid FROM auth_sessions WHERE expires_at < $1 LIMIT $2
+         ), del AS (
+           DELETE FROM auth_sessions WHERE ctid IN (SELECT ctid FROM batch) RETURNING 1
+         )
+         SELECT COUNT(*)::int AS deleted FROM del`,
+        [sessionCutoff],
+      );
+      const revokedSessions = await this.deleteBatched(
+        `WITH batch AS (
+           SELECT ctid FROM auth_sessions WHERE revoked_at IS NOT NULL AND revoked_at < $1 LIMIT $2
+         ), del AS (
+           DELETE FROM auth_sessions WHERE ctid IN (SELECT ctid FROM batch) RETURNING 1
+         )
+         SELECT COUNT(*)::int AS deleted FROM del`,
+        [sessionCutoff],
+      );
+      const challenges = await this.deleteBatched(
+        `WITH batch AS (
+           SELECT ctid FROM auth_challenges WHERE expires_at < $1 LIMIT $2
+         ), del AS (
+           DELETE FROM auth_challenges WHERE ctid IN (SELECT ctid FROM batch) RETURNING 1
+         )
+         SELECT COUNT(*)::int AS deleted FROM del`,
+        [challengeCutoff],
+      );
+      const sessions = expiredSessions + revokedSessions;
       if (sessions > 0 || challenges > 0) {
         this.logger.log(
           `Cleaned ${sessions} expired/revoked session(s) and ${challenges} expired challenge(s).`,

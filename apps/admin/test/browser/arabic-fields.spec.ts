@@ -54,10 +54,17 @@ for (const width of [1536, 390])
         .getByLabel('من تاريخ — الشهر', { exact: true })
         .locator('option:checked'),
     ).toHaveText('فبراير');
-    // Date filter request must NOT be sent until both date_from and date_to are provided
-    expect(
-      requests.some((url) => new URL(url).searchParams.has('date_from')),
-    ).toBe(false);
+    // Single-bound date_from filter is sent immediately without waiting for date_to
+    await expect
+      .poll(() =>
+        requests.some((url) => {
+          const params = new URL(url).searchParams;
+          return (
+            params.get('date_from') === '2024-02-29' && !params.has('date_to')
+          );
+        }),
+      )
+      .toBe(true);
     await page
       .getByLabel('إلى تاريخ — اليوم', { exact: true })
       .selectOption('1');
@@ -139,7 +146,7 @@ for (const width of [1536, 390])
     ).toBe(true);
     expect(errors).toEqual([]);
   });
-test('dashboard native and server field feedback is Arabic; authentication remains outside its scope', async ({
+test('dashboard, authentication, and server field feedback is Arabic', async ({
   page,
 }) => {
   await portalFixture(page, 'Admin');
@@ -195,6 +202,6 @@ test('dashboard native and server field feedback is Arabic; authentication remai
   const message = await email.evaluate(
     (input: HTMLInputElement) => input.validationMessage,
   );
-  expect(message).toMatch(/[A-Za-z]/);
-  expect(message).not.toMatch(/\p{Script=Arabic}/u);
+  expect(message).toMatch(/\p{Script=Arabic}/u);
+  expect(message).not.toMatch(/[A-Za-z]/);
 });

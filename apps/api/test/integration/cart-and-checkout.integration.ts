@@ -790,6 +790,29 @@ test('Features 11 and 12: cart and checkout with actual PostgreSQL', async (t) =
         schema.upQueries.map((q) => q.query),
         [],
       );
+      const fkConstraints = (await db.query(
+        `SELECT conname, confdeltype, confdelsetcols::int[] AS set_cols
+         FROM pg_constraint
+         WHERE conname IN ('fk_products_restaurant', 'fk_order_items_prod', 'fk_order_item_addons_addon')`,
+      )) as Array<{
+        conname: string;
+        confdeltype: string;
+        set_cols: number[] | null;
+      }>;
+      assert.equal(fkConstraints.length, 3);
+      for (const name of [
+        'fk_order_items_prod',
+        'fk_order_item_addons_addon',
+      ]) {
+        const fk = fkConstraints.find((row) => row.conname === name);
+        assert.ok(fk, `Missing constraint ${name}`);
+        assert.equal(fk.confdeltype, 'n');
+        assert.equal(
+          fk.set_cols?.length,
+          1,
+          `${name} must use partial-column ON DELETE SET NULL`,
+        );
+      }
     },
   );
 });
@@ -959,6 +982,21 @@ test('Production regressions: overflow recovery, activation race, uploads and he
         .expect(200)
         .expect('Content-Type', /image\/webp/);
       await api().get('/images/.env').expect(404);
+      // Dedicated customer avatar delete clears cus_avatar_url and unlinks the managed file.
+      await api()
+        .delete('/api/v1/customer/avatar')
+        .set('Authorization', auth(2))
+        .expect(403);
+      await api()
+        .delete('/api/v1/customer/avatar')
+        .set('Authorization', auth())
+        .expect(200);
+      const [clearedRow] = await db.query(
+        'SELECT cus_avatar_url FROM customer_profiles WHERE user_id=$1',
+        [userIds[0]],
+      );
+      assert.equal(clearedRow.cus_avatar_url, null);
+      await api().get(new URL(url).pathname).expect(404);
       await api()
         .put('/api/v1/restaurant/products/' + prodId + '/image')
         .set('Authorization', auth())

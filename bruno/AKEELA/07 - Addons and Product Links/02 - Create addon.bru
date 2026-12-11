@@ -21,6 +21,13 @@ body:json {
   }
 }
 
+script:post-response {
+  if (res.getStatus() === 201) {
+    const id = res.getBody()?.data?.addon_id;
+    if (id) bru.setVar('addon_id', id);
+  }
+}
+
 tests {
   test('Successful create addon', function () {
     expect(res.getStatus()).to.equal(201);

@@ -86,7 +86,7 @@ test('OpenAPI describes every real REST route with validated schemas, inputs, au
           .map((method) => `${method} ${path}`),
       )
       .sort();
-    assert.equal(found.length, 97);
+    assert.equal(found.length, 99);
     assert.deepEqual(
       found,
       operations.map((o) => `${o.method} ${o.path}`).sort(),
@@ -195,11 +195,102 @@ test('OpenAPI describes every real REST route with validated schemas, inputs, au
     ).content['application/json']!;
     assert.equal((checkout.schema as SchemaObject).oneOf?.length, 2);
     assert.ok(checkout.examples?.oneTimeAddress);
-    for (const entry of operations.filter((o) => o.tag.startsWith('15'))) {
+    for (const entry of operations.filter(
+      (o) => o.tag.startsWith('15') && o.method === 'put',
+    )) {
       const body = doc.paths[entry.path]!.put!.requestBody as RequestBodyObject;
       assert.deepEqual(
         (body.content['multipart/form-data']!.schema as SchemaObject).required,
         ['file'],
+      );
+    }
+    const resolveSchema = (
+      schema: SchemaObject | { $ref: string },
+    ): SchemaObject => {
+      if ('$ref' in schema) {
+        const name = schema.$ref.split('/').at(-1)!;
+        return doc.components!.schemas![name] as SchemaObject;
+      }
+      return schema;
+    };
+    const assertExampleMatchesSchema = (
+      value: unknown,
+      rawSchema: SchemaObject | { $ref: string },
+      label: string,
+    ): void => {
+      const schema = resolveSchema(rawSchema);
+      if (value === null) {
+        assert.ok(
+          schema.nullable ||
+            schema.oneOf?.some(
+              (branch) => resolveSchema(branch as SchemaObject).nullable,
+            ),
+          `${label}: unexpected null value`,
+        );
+        return;
+      }
+      if (schema.oneOf) {
+        const matched = schema.oneOf.some((branch) => {
+          try {
+            assertExampleMatchesSchema(value, branch as SchemaObject, label);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        assert.ok(matched, `${label}: did not match any oneOf branch`);
+        return;
+      }
+      if (schema.type === 'object' && schema.properties) {
+        assert.equal(typeof value, 'object', `${label}: expected object`);
+        const record = value as Record<string, unknown>;
+        for (const reqKey of schema.required ?? []) {
+          assert.ok(
+            reqKey in record,
+            `${label}: missing required field ${reqKey}`,
+          );
+        }
+        for (const [key, propVal] of Object.entries(record)) {
+          const propSchema = schema.properties[key];
+          if (propSchema) {
+            assertExampleMatchesSchema(
+              propVal,
+              propSchema as SchemaObject,
+              `${label}.${key}`,
+            );
+          }
+        }
+      } else if (schema.type === 'array' && schema.items) {
+        assert.ok(Array.isArray(value), `${label}: expected array`);
+        for (const [idx, item] of (value as unknown[]).entries()) {
+          assertExampleMatchesSchema(
+            item,
+            schema.items as SchemaObject,
+            `${label}[${idx}]`,
+          );
+        }
+      } else if (schema.format === 'date-time') {
+        assert.equal(
+          typeof value,
+          'string',
+          `${label}: expected ISO date-time`,
+        );
+        assert.match(
+          value as string,
+          /[+-]\d{2}:\d{2}$/,
+          `${label}: expected explicit Cairo offset instead of Z`,
+        );
+      }
+    };
+    for (const entry of operations) {
+      const operation = doc.paths[entry.path]![entry.method as 'get']!;
+      const successResp = operation.responses[entry.status]!;
+      assert.ok(!('$ref' in successResp));
+      const media = successResp.content!['application/json']!;
+      assertExampleMatchesSchema(
+        media.example,
+        media.schema as SchemaObject,
+        `${entry.method.toUpperCase()} ${entry.path} ${entry.status}`,
       );
     }
     for (const [model, field] of [
@@ -331,7 +422,7 @@ test('four role references include only role routes, usable feature tags and rea
     const original = JSON.stringify(source);
     const union = new Set<string>();
     const expectedCounts = {
-      customer: 42,
+      customer: 44,
       restaurant: 45,
       admin: 28,
       'delivery-company': 27,
@@ -417,18 +508,31 @@ test('four role references include only role routes, usable feature tags and rea
       assert.equal('CreateAddressDto' in schemas, role.slug === 'customer');
       assert.equal(
         'cus_avatar_url' in (schemas.PatchMeDto as SchemaObject).properties!,
-        role.slug === 'customer',
+        false,
       );
       const patch = doc.paths['/api/v1/me']!.patch!
         .requestBody as RequestBodyObject;
       const sample = patch.content['application/json']!.examples!.standard;
       assert.ok(sample && !('$ref' in sample));
-      assert.equal('cus_avatar_url' in sample.value, role.slug === 'customer');
+      assert.equal('cus_avatar_url' in sample.value, false);
       assert.equal(!!doc.paths['/api/v1/me']!.delete, role.slug === 'customer');
       assert.equal('DeleteMeDto' in schemas, role.slug === 'customer');
-      assert.equal(!!doc.paths['/api/v1/me']!.delete, role.slug === 'customer');
-      assert.equal('DeleteMeDto' in schemas, role.slug === 'customer');
+      assert.equal(
+        !!doc.paths['/api/v1/auth/delete-account']?.post,
+        role.slug === 'customer',
+      );
+      assert.equal('DeleteAccountDto' in schemas, role.slug === 'customer');
+      assert.equal(
+        !!doc.paths['/api/v1/customer/avatar']?.delete,
+        role.slug === 'customer',
+      );
       if (role.slug === 'customer') {
+        assert.deepEqual(doc.paths['/api/v1/customer/avatar']!.put!.tags, [
+          'My Profile',
+        ]);
+        assert.deepEqual(doc.paths['/api/v1/customer/avatar']!.delete!.tags, [
+          'My Profile',
+        ]);
         assert.deepEqual(
           doc.paths['/api/v1/restaurants/{rest_id}/products']!.get!.tags,
           ['Products'],
@@ -443,7 +547,7 @@ test('four role references include only role routes, usable feature tags and rea
           ['Product Addons'],
         );
     }
-    assert.equal(union.size, 97);
+    assert.equal(union.size, 99);
     assert.equal(
       JSON.stringify(source),
       original,

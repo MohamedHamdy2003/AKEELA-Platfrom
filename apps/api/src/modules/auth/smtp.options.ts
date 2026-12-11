@@ -19,9 +19,9 @@ export function smtpOptions(
     ...(config.SMTP_USER
       ? { auth: { user: config.SMTP_USER, pass: config.SMTP_PASSWORD } }
       : {}),
-    connectionTimeout: 10000,
-    socketTimeout: 10000,
-    greetingTimeout: 10000,
+    connectionTimeout: 6000,
+    socketTimeout: 6000,
+    greetingTimeout: 6000,
     logger: false,
     debug: false,
   };

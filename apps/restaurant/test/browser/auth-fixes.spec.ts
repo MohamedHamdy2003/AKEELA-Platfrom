@@ -102,9 +102,12 @@ for (const viewport of [
     await page
       .getByRole('button', { name: 'إنشاء حساب مطعم', exact: true })
       .click();
-    await expect(
-      page.getByText('Check this password.', { exact: true }),
-    ).toBeVisible();
+    await expect(page.locator('.field-error').first()).toContainText(
+      'استخدم كلمة مرور',
+    );
+    await expect(page.locator('.field-error').first()).not.toContainText(
+      'Check this password.',
+    );
     await expect(page.locator('.notice.error')).toHaveCSS(
       'animation-name',
       'feedback-in',

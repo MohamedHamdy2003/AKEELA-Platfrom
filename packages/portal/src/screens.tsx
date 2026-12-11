@@ -89,11 +89,13 @@ export function OrdersBoard({
       onInitialStatusConsumed?.();
     }
   }, [initialStatus, onInitialStatusConsumed]);
-  const hasCompleteDateRange = Boolean(filters.date_from && filters.date_to);
+  const hasInvalidDateOrder = Boolean(
+    filters.date_from && filters.date_to && filters.date_from > filters.date_to,
+  );
   const requestFilters = {
     status: filters.status,
-    date_from: hasCompleteDateRange ? filters.date_from : '',
-    date_to: hasCompleteDateRange ? filters.date_to : '',
+    date_from: hasInvalidDateOrder ? '' : filters.date_from,
+    date_to: hasInvalidDateOrder ? '' : filters.date_to,
   };
   const list = useResource<OrderSummary[]>(
     api,
@@ -118,19 +120,45 @@ export function OrdersBoard({
       api,
       delivery ? '/delivery-company/drivers?per_page=1&is_active=true' : null,
       tick,
-    ),
-    driversDirectory = useResource<Driver[]>(
-      api,
-      delivery ? '/delivery-company/drivers?per_page=100' : null,
-      tick,
     );
+  const [driversList, setDriversList] = useState<Driver[]>([]);
+  useEffect(() => {
+    if (!delivery) {
+      setDriversList([]);
+      return;
+    }
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const first = await api.request<Driver[]>(
+          '/delivery-company/drivers?per_page=100&page=1',
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        const collected = [...first.data];
+        const lastPage = Math.min(first.meta?.last_page ?? 1, 20);
+        for (let nextPage = 2; nextPage <= lastPage; nextPage += 1) {
+          const batch = await api.request<Driver[]>(
+            `/delivery-company/drivers?per_page=100&page=${nextPage}`,
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          collected.push(...batch.data);
+        }
+        setDriversList(collected);
+      } catch {
+        // Keep previously loaded drivers if transient refresh fails.
+      }
+    })();
+    return () => controller.abort();
+  }, [api, delivery, tick]);
   const driverById = useMemo(() => {
     const map = new Map<string, Driver>();
-    for (const driver of driversDirectory.result?.data ?? []) {
+    for (const driver of driversList) {
       map.set(driver.driver_id, driver);
     }
     return map;
-  }, [driversDirectory.result]);
+  }, [driversList]);
   const statusCounts = counts.result?.data;
   const refresh = () => setTick((value) => value + 1);
   const toggleStatus = (target: string) => {
@@ -349,7 +377,7 @@ export function OrdersBoard({
         <ResourceState
           resource={list}
           empty={!!list.result && !list.result.data.length}
-          skeleton={<TableSkeleton columns={delivery ? 6 : 5} />}
+          skeleton={<TableSkeleton columns={6} />}
         >
           <div className="panel">
             <div className="table-scroll">
@@ -359,7 +387,7 @@ export function OrdersBoard({
                     <th>رقم الطلب</th>
                     <th>التاريخ</th>
                     <th>الحالة</th>
-                    {delivery && <th>السائق</th>}
+                    {delivery ? <th>السائق</th> : <th>المطعم</th>}
                     <th>الإجمالي</th>
                     <th>التفاصيل</th>
                   </tr>
@@ -383,7 +411,7 @@ export function OrdersBoard({
                         <td>
                           <Badge status={order.status} delivery={delivery} />
                         </td>
-                        {delivery && (
+                        {delivery ? (
                           <td>
                             {order.driver_id ? (
                               driverName ? (
@@ -394,6 +422,10 @@ export function OrdersBoard({
                             ) : (
                               'لم يُسند'
                             )}
+                          </td>
+                        ) : (
+                          <td>
+                            <bdi>#{order.rest_id}</bdi>
                           </td>
                         )}
                         <td>

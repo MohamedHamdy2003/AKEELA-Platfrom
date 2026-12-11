@@ -18,6 +18,11 @@ import {
   'created_at',
   'prod_id',
 ])
+@ForeignKey('restaurant_profiles', ['rest_id'], ['rest_id'], {
+  name: 'fk_products_restaurant',
+  onDelete: 'RESTRICT',
+  onUpdate: 'RESTRICT',
+})
 @ForeignKey('categories', ['rest_id', 'cat_id'], ['rest_id', 'cat_id'], {
   name: 'fk_products_category',
   onDelete: 'RESTRICT',

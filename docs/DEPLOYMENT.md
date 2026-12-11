@@ -50,7 +50,7 @@ See [realtime](REALTIME.md) for mobile/browser connections, session expiry and R
 
 Feature PRs target dev; main promotion needs the owner's explicit current approval. CI installs once from the root lockfile, checks repository/docs/Bruno, API and all three frontend workspaces, runs PostgreSQL integration and Chromium browser suites, audits runtime packages, and verifies the Docker/Caddy smoke stack for API/shared changes.
 
-A main release publishes four images from the same commit to GHCR: the API repository plus -admin, -restaurant and -delivery suffixes. Deployment uses all four immutable digests together. The consolidated release workflow replaces the former independent Restaurant publish workflow.
+A main release checks whether runtime files changed (`runtime_changed` from `scripts/changed-apps.mjs`); docs-only pushes skip container publishing and VPS deployment unless triggered manually via `workflow_dispatch`. When runtime files change, it publishes four images from the same commit to GHCR: the API repository plus -admin, -restaurant and -delivery suffixes. Deployment uses all four immutable digests together. The consolidated release workflow replaces the former independent Restaurant publish workflow.
 
 | GitHub production setting                | Purpose                                              |
 | ---------------------------------------- | ---------------------------------------------------- |
@@ -59,7 +59,7 @@ A main release publishes four images from the same commit to GHCR: the API repos
 | VPS_SSH_KEY secret                       | Dedicated private deployment key                     |
 | VPS_KNOWN_HOSTS secret                   | Verified pinned server host-key lines                |
 
-Workflow secrets belong to the production environment. Configuration/credentials stay on the VPS. deploy/release.sh locks releases, validates all digest arguments, pulls images, runs init, validates Caddy, replaces services, and verifies public API HTTPS readiness before recording current/previous release. It records all image references in /opt/akeela/images.env. Deploy assets live in /opt/akeela/releases/<commit>. Failed releases never delete data or automatically revert schema.
+Workflow secrets belong to the production environment. Configuration/credentials stay on the VPS. `deploy/release.sh` locks releases, validates all digest arguments, pulls images, takes a pre-migration `pg_dump`, runs init, syncs Caddy config into stable `/opt/akeela/caddy` (`CADDY_CONFIG_DIR`) so Caddy's mount stays valid across releases, validates Caddy, replaces services (reloading Caddy zero-downtime via `caddy reload` when running), verifies public API HTTPS readiness, `/account-deletion`, and frontend `/api/v1/health/live` proxy probes before recording current/previous release, and prunes unused images older than 168h. If readiness fails after a previous release exists, it automatically rolls back containers and Caddy config to the previous digests. Failed releases never delete data or automatically revert schema. `apps/api/Dockerfile` includes a native container `HEALTHCHECK` against `127.0.0.1:3000/api/v1/health/live`.
 
 ## Verify and recover
 

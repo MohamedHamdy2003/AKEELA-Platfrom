@@ -21,6 +21,13 @@ body:json {
   }
 }
 
+script:post-response {
+  if (res.getStatus() === 201) {
+    const id = res.getBody()?.data?.cat_id;
+    if (id) bru.setVar('cat_id', id);
+  }
+}
+
 tests {
   test('Successful create category', function () {
     expect(res.getStatus()).to.equal(201);

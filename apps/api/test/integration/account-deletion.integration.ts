@@ -380,3 +380,47 @@ test('DELETE /api/v1/me blocks on active order, then anonymizes PII after cancel
     })
     .expect(201);
 });
+
+test('POST /api/v1/auth/delete-account deletes an unverified Customer account without requiring login and hides deleted users from admin list', async () => {
+  const email = `unverified-del-${randomUUID()}@example.com`;
+  const phone = '+201099990019';
+  const reg = await api()
+    .post('/api/v1/auth/register')
+    .send({
+      full_name: 'Unverified Customer',
+      email,
+      password: commonPassword,
+      phone,
+    })
+    .expect(201);
+  const userId = reg.body.data.user_id as string;
+
+  // Wrong password -> 401
+  await api()
+    .post('/api/v1/auth/delete-account')
+    .send({ email, password: 'WrongPassword1' })
+    .expect(401);
+
+  // Valid credentials delete unverified customer immediately
+  await api()
+    .post('/api/v1/auth/delete-account')
+    .send({ email, password: commonPassword })
+    .expect(200);
+
+  const [countRow] = (await db.query(
+    `SELECT COUNT(*)::int AS c FROM users WHERE user_id = $1`,
+    [userId],
+  )) as Array<{ c: number }>;
+  assert.equal(countRow!.c, 0);
+
+  // Admin user list excludes anonymized soft-deleted accounts
+  const listRes = await api()
+    .get('/api/v1/admin/users?per_page=100')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .expect(200);
+  const listed = listRes.body.data as Array<{ deleted_at?: string | null }>;
+  assert.equal(
+    listed.every((u) => u.deleted_at === null),
+    true,
+  );
+});

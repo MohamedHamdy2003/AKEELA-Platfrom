@@ -55,7 +55,8 @@ test('ApiRateLimitGuard enforces 300 req/min per IP while bypassing health check
   );
   assert.ok(Number(blocked.headers.get('Retry-After')) >= 1);
 
-  // Health probes remain allowed even when the IP is rate-limited.
+  // Health probes remain allowed on a dedicated bucket even when API IP is rate-limited,
+  // while external IPs are capped at 60/min and loopback probes remain unlimited.
   assert.equal(
     prodGuard.canActivate(mockHttpContext('/api/v1/health/live').context),
     true,
@@ -64,6 +65,25 @@ test('ApiRateLimitGuard enforces 300 req/min per IP while bypassing health check
     prodGuard.canActivate(mockHttpContext('/api/v1/health/ready').context),
     true,
   );
+  for (let i = 2; i < 60; i += 1) {
+    assert.equal(
+      prodGuard.canActivate(mockHttpContext('/api/v1/health/ready').context),
+      true,
+    );
+  }
+  assert.throws(
+    () =>
+      prodGuard.canActivate(mockHttpContext('/api/v1/health/ready').context),
+    (error: unknown) => error instanceof ApiError && error.getStatus() === 429,
+  );
+  for (let i = 0; i < 120; i += 1) {
+    assert.equal(
+      prodGuard.canActivate(
+        mockHttpContext('/api/v1/health/ready', '127.0.0.1').context,
+      ),
+      true,
+    );
+  }
 
   // Test mode bypasses the guard completely.
   const testGuard = new ApiRateLimitGuard(mockConfig({ NODE_ENV: 'test' }));
@@ -110,6 +130,45 @@ test('ImagesCleanupService deletes only old unreferenced managed WebP files', as
     assert.deepEqual(
       remaining,
       [orphanFresh, referencedOld, unrelatedOld].sort(),
+    );
+
+    // Cross-origin URLs and referenced files are never deleted by immediate unlink.
+    const cleanupWithOrigin = new ImagesCleanupService(
+      mockConfig({
+        NODE_ENV: 'test',
+        IMAGE_STORAGE_PATH: dir,
+        PUBLIC_BASE_URL: 'https://api.akeelaonline.tech',
+      }),
+      {
+        isAvatarReferenced: async (f: string) => f === referencedOld,
+        referencedAvatarUrls: async () => [],
+      } as unknown as CustomersService,
+      {
+        isImageReferenced: async () => false,
+        referencedImageUrls: async () => [],
+      } as unknown as RestaurantsService,
+      {
+        isImageReferenced: async () => false,
+        referencedImageUrls: async () => [],
+      } as unknown as CatalogService,
+    );
+    assert.equal(
+      await cleanupWithOrigin.deleteManagedImageIfUnreferenced(
+        `https://evil.example/images/${orphanFresh}`,
+      ),
+      false,
+    );
+    assert.equal(
+      await cleanupWithOrigin.deleteManagedImageIfUnreferenced(
+        `https://api.akeelaonline.tech/images/${referencedOld}`,
+      ),
+      false,
+    );
+    assert.equal(
+      await cleanupWithOrigin.deleteManagedImageIfUnreferenced(
+        `https://api.akeelaonline.tech/images/${orphanFresh}`,
+      ),
+      true,
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

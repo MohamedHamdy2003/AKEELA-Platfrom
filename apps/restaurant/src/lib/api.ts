@@ -131,14 +131,14 @@ export class ApiClient {
     this.setSession(result.data.tokens);
     return result.data.user;
   }
-  async tokenForRealtime(): Promise<string | null> {
+  async tokenForRealtime(forceRefresh = false): Promise<string | null> {
     if (!this.tokens) return null;
     const expMs = decodeJwtExpiryMs(this.tokens.access_token);
-    if (expMs !== null && expMs - Date.now() > 60_000) {
+    if (!forceRefresh && expMs !== null && expMs - Date.now() > 60_000) {
       return this.tokens.access_token;
     }
     try {
-      if (expMs !== null) await this.refresh();
+      if (expMs !== null || forceRefresh) await this.refresh();
       else await this.request('/me');
     } catch {
       return null;
@@ -220,9 +220,18 @@ export class ApiClient {
         'تعذّر الاتصال بالخدمة. تحقق من الاتصال ثم أعد المحاولة.',
       );
     }
+    const data = (await response
+      .json()
+      .catch(() => null)) as Envelope<T> | null;
+    const code =
+      data?.error?.code ??
+      (response.status === 401 ? 'UNAUTHENTICATED' : 'HTTP_ERROR');
+    const isNonSessionAuthError =
+      code === 'INVALID_CURRENT_PASSWORD' || code === 'INVALID_CREDENTIALS';
     if (
       response.status === 401 &&
       !options.public &&
+      !isNonSessionAuthError &&
       retry &&
       this.tokens &&
       requestGeneration === this.generation
@@ -232,17 +241,12 @@ export class ApiClient {
         throw new ApiError(401, 'UNAUTHENTICATED', 'انتهت الجلسة.');
       return this.request<T>(path, options, false);
     }
-    const data = (await response
-      .json()
-      .catch(() => null)) as Envelope<T> | null;
     if (!response.ok || !data?.success) {
-      const code =
-        data?.error?.code ??
-        (response.status === 401 ? 'UNAUTHENTICATED' : 'HTTP_ERROR');
       if (code === 'RESTAURANT_NOT_ACTIVE') this.onActivationDenied?.();
       if (
         response.status === 401 &&
         !options.public &&
+        !isNonSessionAuthError &&
         requestGeneration === this.generation
       )
         this.clearSession();

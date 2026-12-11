@@ -2,11 +2,13 @@
  * Bounded in-memory fixed-window rate limiter with amortized O(1) checks.
  * Sweeps expired entries at most once per `sweepIntervalMs` instead of scanning
  * the entire map on every request when active keys exceed 1,000.
+ * Protects actively blocked keys from LRU eviction so flooding unique keys
+ * cannot reset an attacker's or target's active block window.
  */
 export class FixedWindowRateLimiter {
   private readonly entries = new Map<
     string,
-    { count: number; until: number }
+    { count: number; until: number; blocked: boolean }
   >();
   private lastSweepAt = 0;
 
@@ -23,6 +25,14 @@ export class FixedWindowRateLimiter {
     }
   }
 
+  private touch(
+    key: string,
+    entry: { count: number; until: number; blocked: boolean },
+  ): void {
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+  }
+
   /**
    * Check whether `key` is already at or above `limit` without mutating counters.
    * Returns `retryAfterSeconds` if blocked, or `0` if allowed.
@@ -31,6 +41,8 @@ export class FixedWindowRateLimiter {
     const current = this.entries.get(key);
     if (!current || current.until <= now) return 0;
     if (current.count >= limit) {
+      current.blocked = true;
+      this.touch(key, current);
       return Math.max(1, Math.ceil((current.until - now) / 1000));
     }
     return 0;
@@ -52,6 +64,8 @@ export class FixedWindowRateLimiter {
     const current = this.entries.get(key);
     const active = current && current.until > now ? current : undefined;
     if (active && active.count >= limit) {
+      active.blocked = true;
+      this.touch(key, active);
       return {
         allowed: false,
         retryAfterSeconds: Math.max(1, Math.ceil((active.until - now) / 1000)),
@@ -60,14 +74,30 @@ export class FixedWindowRateLimiter {
     if (!active && this.entries.size >= this.maxKeys) {
       this.sweepExpired(now, true);
       if (this.entries.size >= this.maxKeys) {
-        const oldest = this.entries.keys().next().value;
-        if (oldest !== undefined) this.entries.delete(oldest);
+        let evicted = false;
+        let earliestUntil = Infinity;
+        for (const [candidateKey, candidate] of this.entries) {
+          if (candidate.until < earliestUntil) earliestUntil = candidate.until;
+          if (!candidate.blocked) {
+            this.entries.delete(candidateKey);
+            evicted = true;
+            break;
+          }
+        }
+        if (!evicted) {
+          // Every tracked slot is actively blocked; fail closed instead of evicting blocked windows.
+          const retryAfterSeconds = Number.isFinite(earliestUntil)
+            ? Math.max(1, Math.ceil((earliestUntil - now) / 1000))
+            : Math.max(1, Math.ceil(windowMs / 1000));
+          return { allowed: false, retryAfterSeconds };
+        }
       }
     }
-    this.entries.delete(key);
-    this.entries.set(key, {
-      count: (active?.count ?? 0) + 1,
+    const nextCount = (active?.count ?? 0) + 1;
+    this.touch(key, {
+      count: nextCount,
       until: active?.until ?? now + windowMs,
+      blocked: nextCount >= limit,
     });
     return { allowed: true, retryAfterSeconds: 0 };
   }

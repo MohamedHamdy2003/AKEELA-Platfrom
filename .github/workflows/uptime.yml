@@ -37,7 +37,9 @@ jobs:
 
           check_endpoint "API Live" "https://api.akeelaonline.tech/api/v1/health/live" '"status":"ok"'
           check_endpoint "API Ready (DB)" "https://api.akeelaonline.tech/api/v1/health/ready" '"status":"ok"'
+          check_endpoint "Account Deletion Page" "https://api.akeelaonline.tech/account-deletion" 'delete-form'
           check_endpoint "Admin Portal" "https://admin.akeelaonline.tech/" '<div id="root">'
+          check_endpoint "Admin API Proxy" "https://admin.akeelaonline.tech/api/v1/health/live" '"status":"ok"'
           check_endpoint "Restaurant Portal" "https://restaurant.akeelaonline.tech/" '<div id="root">'
           check_endpoint "Delivery Portal" "https://delivery.akeelaonline.tech/" '<div id="root">'
 
@@ -67,7 +69,7 @@ jobs:
             printf -- '- %s\n' "${failures[@]}"
           else
             echo "status=ok" >> "$GITHUB_OUTPUT"
-            echo "All 5 production endpoints and TLS certificates are healthy."
+            echo "All 7 production endpoints and TLS certificates are healthy."
           fi
 
       - name: Open or close GitHub uptime incident issue
@@ -96,5 +98,5 @@ jobs:
             exit 1
           elif [[ -n "$issue_number" ]]; then
             gh issue close "$issue_number" --repo "$GITHUB_REPOSITORY" \
-              --comment "Production health check recovered at $(date -u '+%Y-%m-%d %H:%M:%S') UTC. All 5 endpoints and TLS certificates passed. ($run_url)"
+              --comment "Production health check recovered at $(date -u '+%Y-%m-%d %H:%M:%S') UTC. All 7 endpoints and TLS certificates passed. ($run_url)"
           fi

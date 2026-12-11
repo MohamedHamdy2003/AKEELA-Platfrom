@@ -12,6 +12,9 @@ const MAX_TRACKED_KEYS = 10_000;
 @Injectable()
 export class AuthRateLimitGuard implements CanActivate {
   private readonly ipLimiter = new FixedWindowRateLimiter(MAX_TRACKED_KEYS);
+  private readonly refreshIpLimiter = new FixedWindowRateLimiter(
+    MAX_TRACKED_KEYS,
+  );
   private readonly accountLimiter = new FixedWindowRateLimiter(
     MAX_TRACKED_KEYS,
   );
@@ -40,11 +43,39 @@ export class AuthRateLimitGuard implements CanActivate {
       infer: true,
     });
 
-    const body = request.body as { email?: unknown } | undefined;
+    const path = (request.path ?? request.url ?? '').split('?')[0] ?? '';
     const ipKey = `ip:${request.ip || 'unknown'}`;
+
+    // Give /auth/refresh an isolated higher IP budget (3x login IP limit, e.g.
+    // 180/15m by default) so multi-tab token rotations behind shared NAT never
+    // starve login/OTP attempts.
+    if (path.endsWith('/auth/refresh')) {
+      const refreshLimit = ipLimit * 3;
+      const refreshResult = this.refreshIpLimiter.consume(
+        ipKey,
+        refreshLimit,
+        windowMs,
+        now,
+      );
+      if (!refreshResult.allowed) {
+        this.throwLimited(response, refreshResult.retryAfterSeconds);
+      }
+      return true;
+    }
+
+    const body = request.body as { email?: unknown } | undefined;
     let accountKey: string | undefined;
-    if (typeof body?.email === 'string' && body.email.trim()) {
-      accountKey = `email:${createHash('sha256').update(body.email.trim().toLowerCase()).digest('hex')}`;
+    if (typeof body?.email === 'string') {
+      const normalized = body.email.trim().toLowerCase();
+      // Ignore malformed/oversized strings before ValidationPipe so random junk
+      // cannot pollute the bounded accountLimiter map.
+      if (
+        normalized.length > 0 &&
+        normalized.length <= 254 &&
+        normalized.includes('@')
+      ) {
+        accountKey = `email:${createHash('sha256').update(normalized).digest('hex')}`;
+      }
     } else if (request.actor?.userId) {
       accountKey = `user:${request.actor.userId}`;
     }

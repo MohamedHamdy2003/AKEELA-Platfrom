@@ -987,9 +987,7 @@ function CategoryDetailsView({
   const products = productsRes.result?.data ?? [];
   const totalCount =
     productsRes.result?.meta?.total ??
-    products.length ??
-    category.product_count ??
-    0;
+    (productsRes.result ? products.length : (category.product_count ?? 0));
   const canDelete =
     !productsRes.loading && !productsRes.error && totalCount === 0;
 
@@ -1488,7 +1486,9 @@ export function CatalogEditor({
   const didMutate = useRef(false);
   const [uploading, setUploading] = useState(false);
   const [categories, setCategories] = useState<Category[]>(allCategories);
-  const [loading, setLoading] = useState(kind === 'products');
+  const [loading, setLoading] = useState(
+    kind === 'products' && (Boolean(initialId) || allCategories.length === 0),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState('');
@@ -1500,48 +1500,50 @@ export function CatalogEditor({
   };
 
   useEffect(() => {
-    if (kind === 'categories') {
+    if (allCategories.length > 0 || kind === 'categories') {
       setCategories(allCategories);
+      if (kind === 'products' && !initialId) {
+        setLoading(false);
+      }
     }
-  }, [kind, allCategories]);
+  }, [kind, initialId, allCategories]);
 
   useEffect(() => {
-    if (kind !== 'products') return;
-    const hasPrefetchedCategories = allCategories.length > 0;
-    if (hasPrefetchedCategories) {
-      setCategories(allCategories);
-    }
-    if (hasPrefetchedCategories && !initialId) {
-      setLoading(false);
-      return;
-    }
+    if (kind !== 'products' || allCategories.length > 0) return;
+    const controller = new AbortController();
+    allPages<Category>('/restaurant/categories', controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) setCategories(rows);
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(cause);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && !initialId) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [kind, initialId, allCategories.length]);
+
+  useEffect(() => {
+    if (kind !== 'products' || !initialId) return;
     const controller = new AbortController();
     setLoading(true);
-    Promise.all([
-      hasPrefetchedCategories
-        ? Promise.resolve(allCategories)
-        : allPages<Category>('/restaurant/categories', controller.signal),
-      initialId
-        ? api.request<Product>('/restaurant/products/' + initialId, {
-            signal: controller.signal,
-          })
-        : Promise.resolve(null),
-    ])
-      .then(([rows, product]) => {
+    api
+      .request<Product>('/restaurant/products/' + initialId, {
+        signal: controller.signal,
+      })
+      .then((product) => {
         if (!controller.signal.aborted) {
-          setCategories(rows);
-          if (product) {
-            setLoadedProduct(product.data);
-            setActive(product.data.is_active);
-            setValues(
-              Object.fromEntries(
-                Object.entries(product.data).map(([k, v]) => [
-                  k,
-                  v === null ? '' : String(v),
-                ]),
-              ),
-            );
-          }
+          setLoadedProduct(product.data);
+          setActive(product.data.is_active);
+          setValues(
+            Object.fromEntries(
+              Object.entries(product.data).map(([k, v]) => [
+                k,
+                v === null ? '' : String(v),
+              ]),
+            ),
+          );
         }
       })
       .catch((cause) => {
@@ -1551,7 +1553,7 @@ export function CatalogEditor({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [kind, initialId, allCategories]);
+  }, [kind, initialId]);
 
   const set = (name: string, val: string) =>
     setValues((old) => ({ ...old, [name]: val }));
@@ -1652,7 +1654,7 @@ export function CatalogEditor({
         const nextCatId = values.cat_id ? values.cat_id : null;
         Object.assign(body, {
           cat_id: nextCatId,
-          prod_description: values.prod_description || null,
+          prod_description: values.prod_description?.trim() || null,
           price: values.price,
           is_active: nextCatId ? active : false,
         });
@@ -1683,7 +1685,7 @@ export function CatalogEditor({
         if (realCents > initialCents)
           throw new Error('سعر العرض لا يتجاوز السعر الأصلي.');
         Object.assign(body, {
-          offer_description: values.offer_description || null,
+          offer_description: values.offer_description?.trim() || null,
           initial_price: values.initial_price,
           real_price: values.real_price,
           starts_at: start,

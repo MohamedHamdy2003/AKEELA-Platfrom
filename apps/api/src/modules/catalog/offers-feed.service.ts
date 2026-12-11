@@ -67,13 +67,21 @@ export class OffersFeedService {
     private readonly config: ConfigService<Environment, true>,
   ) {}
 
+  invalidate(): void {
+    this.cache.clear();
+  }
+
   async listPublicOffersFeed(options: {
     skip: number;
     take: number;
     openOnly?: boolean;
   }): Promise<{ items: PublicOfferFeedItemResponse[]; total: number }> {
     const openOnly = options.openOnly ?? false;
-    if (this.config.get('NODE_ENV', { infer: true }) === 'test') {
+    if (
+      this.config.get('NODE_ENV', { infer: true }) === 'test' ||
+      options.skip > 200 ||
+      options.take > 50
+    ) {
       return this.queryFeed({
         skip: options.skip,
         take: options.take,
@@ -134,7 +142,7 @@ export class OffersFeedService {
       WITH offer_demand AS (
         SELECT
           oi.offer_id,
-          COALESCE(SUM(oi.quantity), 0)::int AS orders_30d,
+          COALESCE(SUM(oi.quantity), 0)::bigint AS orders_30d,
           COALESCE(
             SUM(
               CASE
@@ -144,14 +152,14 @@ export class OffersFeedService {
               END
             ),
             0
-          )::int AS orders_7d
+          )::bigint AS orders_7d
         FROM order_items oi
         INNER JOIN orders ord
           ON ord.order_id = oi.order_id
          AND ord.rest_id = oi.rest_id
         WHERE oi.offer_id IS NOT NULL
           AND ord.created_at >= ($1::timestamptz - INTERVAL '30 days')
-          AND ord.status NOT IN ('Cancelled', 'Rejected', 'Failed')
+          AND ord.status IN ('Accepted', 'Picked_Up', 'Delivered')
         GROUP BY oi.offer_id
       ),
       eligible AS (
@@ -169,8 +177,8 @@ export class OffersFeedService {
           r.rest_title,
           r.rest_image_url_mobile,
           ${openExpr} AS is_open,
-          COALESCE(d.orders_30d, 0)::int AS orders_count,
-          COALESCE(d.orders_7d, 0)::int AS orders_7d,
+          COALESCE(d.orders_30d, 0)::bigint AS orders_count,
+          COALESCE(d.orders_7d, 0)::bigint AS orders_7d,
           CASE
             WHEN o.initial_price > 0
               THEN GREATEST(0::numeric, (o.initial_price - o.real_price) / o.initial_price)

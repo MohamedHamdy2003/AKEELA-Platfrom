@@ -30,12 +30,54 @@ const cairoClockFormatter = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
+export type CatalogImageCleanupHook = (
+  url: string | null | undefined,
+) => Promise<boolean>;
+export type CatalogFeedInvalidatorHook = () => void;
+export type BeforeAddonDeleteHook = (
+  restId: string,
+  addonId: string,
+  manager: EntityManager,
+) => Promise<void>;
+
 @Injectable()
 export class CatalogService {
+  private imageCleanupHook?: CatalogImageCleanupHook;
+  private readonly feedInvalidators: CatalogFeedInvalidatorHook[] = [];
+  private beforeAddonDeleteHook?: BeforeAddonDeleteHook;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly restaurants: RestaurantsService,
   ) {}
+
+  registerImageCleanup(hook: CatalogImageCleanupHook): void {
+    this.imageCleanupHook = hook;
+  }
+
+  registerFeedInvalidator(hook: CatalogFeedInvalidatorHook): void {
+    this.feedInvalidators.push(hook);
+  }
+
+  registerBeforeAddonDelete(hook: BeforeAddonDeleteHook): void {
+    this.beforeAddonDeleteHook = hook;
+  }
+
+  private invalidateFeeds(): void {
+    for (const fn of this.feedInvalidators) fn();
+  }
+
+  private async runWithDeadlockRetry<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await work();
+      } catch (error) {
+        const code = (error as { driverError?: { code?: string } }).driverError
+          ?.code;
+        if (code !== '40P01' || attempt >= 2) throw error;
+      }
+    }
+  }
 
   async assertImageTarget(
     userId: string,
@@ -69,10 +111,11 @@ export class CatalogService {
     id: string,
     url: string,
     manager: EntityManager,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const profile = await this.restaurants.profile(userId, manager);
     if (!profile) throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found.');
     await this.restaurants.assertCatalogWritable(profile.rest_id, manager);
+    let previousUrl: string | null;
     if (kind === 'product') {
       const repo = manager.getRepository(Product);
       const item = await repo.findOneBy({
@@ -80,6 +123,7 @@ export class CatalogService {
         prod_id: id,
       });
       if (!item) throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
+      previousUrl = item.prod_image_url ?? null;
       await repo.update({ prod_id: id }, { prod_image_url: url });
     } else {
       const repo = manager.getRepository(Offer);
@@ -88,8 +132,34 @@ export class CatalogService {
         offer_id: id,
       });
       if (!item) throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
+      previousUrl = item.offer_image_url ?? null;
       await repo.update({ offer_id: id }, { offer_image_url: url });
     }
+    this.invalidateFeeds();
+    return previousUrl;
+  }
+
+  async isImageReferenced(filename: string): Promise<boolean> {
+    const suffix = `%/images/${filename.toLowerCase()}%`;
+    const [prodRows, offerRows] = await Promise.all([
+      this.dataSource
+        .getRepository(Product)
+        .createQueryBuilder('p')
+        .select('1', 'found')
+        .where('p.prod_image_url IS NOT NULL')
+        .andWhere('LOWER(p.prod_image_url) LIKE :suffix', { suffix })
+        .limit(1)
+        .getRawMany(),
+      this.dataSource
+        .getRepository(Offer)
+        .createQueryBuilder('o')
+        .select('1', 'found')
+        .where('o.offer_image_url IS NOT NULL')
+        .andWhere('LOWER(o.offer_image_url) LIKE :suffix', { suffix })
+        .limit(1)
+        .getRawMany(),
+    ]);
+    return prodRows.length > 0 || offerRows.length > 0;
   }
 
   async referencedImageUrls(): Promise<string[]> {
@@ -471,12 +541,13 @@ export class CatalogService {
           WHERE rest_id = $1
         )
         UPDATE categories c
-        SET display_order = ranked.new_order
+        SET display_order = ranked.new_order, updated_at = NOW()
         FROM ranked
         WHERE c.cat_id = ranked.cat_id AND c.display_order <> ranked.new_order`,
         [restId],
       );
     });
+    this.invalidateFeeds();
   }
 
   // --- Feature 06: Products ---
@@ -580,142 +651,168 @@ export class CatalogService {
     prodId: string,
     dto: UpdateProductDto,
   ): Promise<Product> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.restaurants.assertCatalogWritable(restId, manager);
-      const prodRepo = manager.getRepository(Product);
-      const product = await prodRepo
-        .createQueryBuilder('p')
-        .where('p.rest_id = :restId AND p.prod_id = :prodId', {
-          restId,
-          prodId,
-        })
-        .setLock('pessimistic_write')
-        .getOne();
+    const { saved, previousImageUrl } = await this.dataSource.transaction(
+      async (manager) => {
+        await this.restaurants.assertCatalogWritable(restId, manager);
+        const prodRepo = manager.getRepository(Product);
+        const product = await prodRepo
+          .createQueryBuilder('p')
+          .where('p.rest_id = :restId AND p.prod_id = :prodId', {
+            restId,
+            prodId,
+          })
+          .setLock('pessimistic_write')
+          .getOne();
 
-      if (!product) {
-        throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
-      }
-
-      const wasUnlinked = product.cat_id === null;
-
-      if (dto.cat_id === null) {
-        if (dto.is_active === true) {
-          throw new ApiError(
-            422,
-            'VALIDATION_ERROR',
-            'A product cannot be active until it is linked to a category.',
-            {
-              is_active: [
-                'Link this product to a category before activating it.',
-              ],
-            },
-          );
+        if (!product) {
+          throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
         }
-        product.cat_id = null;
-        product.is_active = false;
-      } else if (dto.cat_id !== undefined) {
-        const cat = await manager.getRepository(Category).findOneBy({
-          rest_id: restId,
-          cat_id: dto.cat_id,
-        });
-        if (!cat) {
-          throw new ApiError(404, 'NOT_FOUND', 'Category not found.');
+
+        const oldImage = product.prod_image_url ?? null;
+        const wasUnlinked = product.cat_id === null;
+
+        if (dto.cat_id === null) {
+          if (dto.is_active === true) {
+            throw new ApiError(
+              422,
+              'VALIDATION_ERROR',
+              'A product cannot be active until it is linked to a category.',
+              {
+                is_active: [
+                  'Link this product to a category before activating it.',
+                ],
+              },
+            );
+          }
+          product.cat_id = null;
+          product.is_active = false;
+        } else if (dto.cat_id !== undefined) {
+          const cat = await manager.getRepository(Category).findOneBy({
+            rest_id: restId,
+            cat_id: dto.cat_id,
+          });
+          if (!cat) {
+            throw new ApiError(404, 'NOT_FOUND', 'Category not found.');
+          }
+          product.cat_id = dto.cat_id;
+          if (wasUnlinked && dto.is_active === undefined) {
+            product.is_active = true;
+          }
         }
-        product.cat_id = dto.cat_id;
-        if (wasUnlinked && dto.is_active === undefined) {
-          product.is_active = true;
+
+        if (dto.prod_name !== undefined) {
+          product.prod_name = dto.prod_name.trim();
         }
-      }
 
-      if (dto.prod_name !== undefined) {
-        product.prod_name = dto.prod_name.trim();
-      }
-
-      if (dto.prod_description !== undefined) {
-        product.prod_description = dto.prod_description;
-      }
-
-      if (dto.prod_image_url !== undefined) {
-        product.prod_image_url = dto.prod_image_url;
-      }
-
-      if (dto.price !== undefined) {
-        product.price = moneyAmount(dto.price);
-      }
-
-      if (dto.is_active !== undefined) {
-        if (dto.is_active === true && product.cat_id === null) {
-          throw new ApiError(
-            422,
-            'VALIDATION_ERROR',
-            'A product cannot be active until it is linked to a category.',
-            {
-              is_active: [
-                'Link this product to a category before activating it.',
-              ],
-            },
-          );
+        if (dto.prod_description !== undefined) {
+          product.prod_description = dto.prod_description;
         }
-        product.is_active = dto.is_active;
-      }
 
-      return prodRepo.save(product);
-    });
+        if (dto.prod_image_url !== undefined) {
+          product.prod_image_url = dto.prod_image_url;
+        }
+
+        if (dto.price !== undefined) {
+          product.price = moneyAmount(dto.price);
+        }
+
+        if (dto.is_active !== undefined) {
+          if (dto.is_active === true && product.cat_id === null) {
+            throw new ApiError(
+              422,
+              'VALIDATION_ERROR',
+              'A product cannot be active until it is linked to a category.',
+              {
+                is_active: [
+                  'Link this product to a category before activating it.',
+                ],
+              },
+            );
+          }
+          product.is_active = dto.is_active;
+        }
+
+        const nextSaved = await prodRepo.save(product);
+        return {
+          saved: nextSaved,
+          previousImageUrl:
+            dto.prod_image_url !== undefined &&
+            oldImage &&
+            oldImage !== nextSaved.prod_image_url
+              ? oldImage
+              : null,
+        };
+      },
+    );
+    this.invalidateFeeds();
+    if (previousImageUrl) {
+      void this.imageCleanupHook?.(previousImageUrl);
+    }
+    return saved;
   }
 
   async deleteProduct(restId: string, prodId: string): Promise<void> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.restaurants.assertCatalogWritable(restId, manager);
-      const prodRepo = manager.getRepository(Product);
-      const product = await prodRepo
-        .createQueryBuilder('p')
-        .where('p.rest_id = :restId AND p.prod_id = :prodId', {
-          restId,
-          prodId,
-        })
-        .setLock('pessimistic_write')
-        .getOne();
+    const previousImageUrl = await this.runWithDeadlockRetry(() =>
+      this.dataSource.transaction(async (manager) => {
+        await this.restaurants.assertCatalogWritable(restId, manager);
+        const prodRepo = manager.getRepository(Product);
+        const product = await prodRepo
+          .createQueryBuilder('p')
+          .where('p.rest_id = :restId AND p.prod_id = :prodId', {
+            restId,
+            prodId,
+          })
+          .setLock('pessimistic_write')
+          .getOne();
 
-      if (!product) {
-        throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
-      }
+        if (!product) {
+          throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
+        }
 
-      if (product.cat_id !== null) {
-        throw new ApiError(
-          409,
-          'CONFLICT',
-          'Cannot delete a product while it is linked to a category. Unlink it from its category first.',
-        );
-      }
+        if (product.cat_id !== null) {
+          throw new ApiError(
+            409,
+            'CONFLICT',
+            'Cannot delete a product while it is linked to a category. Unlink it from its category first.',
+          );
+        }
 
-      const existingLinks = await manager.getRepository(ProductAddon).find({
-        select: { addon_id: true },
-        where: { rest_id: restId, prod_id: prodId },
-      });
-      const affectedAddonIds = [
-        ...new Set(existingLinks.map((link) => link.addon_id)),
-      ];
+        const oldImage = product.prod_image_url ?? null;
 
-      await prodRepo.delete({ rest_id: restId, prod_id: prodId });
+        const existingLinks = await manager.getRepository(ProductAddon).find({
+          select: { addon_id: true },
+          where: { rest_id: restId, prod_id: prodId },
+        });
+        const affectedAddonIds = [
+          ...new Set(existingLinks.map((link) => link.addon_id)),
+        ];
 
-      if (affectedAddonIds.length > 0) {
-        await manager.query(
-          `UPDATE addons a
-           SET is_active = false, updated_at = NOW()
-           WHERE a.rest_id = $1
-             AND a.addon_id = ANY($2::bigint[])
-             AND a.is_active = true
-             AND NOT EXISTS (
-               SELECT 1
-               FROM product_addons pa
-               WHERE pa.rest_id = a.rest_id
-                 AND pa.addon_id = a.addon_id
-                 AND pa.is_active = true
-             )`,
-          [restId, affectedAddonIds],
-        );
-      }
-    });
+        await prodRepo.delete({ rest_id: restId, prod_id: prodId });
+
+        if (affectedAddonIds.length > 0) {
+          await manager.query(
+            `UPDATE addons a
+             SET is_active = false, updated_at = NOW()
+             WHERE a.rest_id = $1
+               AND a.addon_id = ANY($2::bigint[])
+               AND a.is_active = true
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM product_addons pa
+                 WHERE pa.rest_id = a.rest_id
+                   AND pa.addon_id = a.addon_id
+                   AND pa.is_active = true
+               )`,
+            [restId, affectedAddonIds],
+          );
+        }
+        return oldImage;
+      }),
+    );
+    this.invalidateFeeds();
+    if (previousImageUrl) {
+      void this.imageCleanupHook?.(previousImageUrl);
+    }
   }
 
   // --- Feature 07: Addons and Product Links ---
@@ -838,35 +935,42 @@ export class CatalogService {
   }
 
   async deleteAddon(restId: string, addonId: string): Promise<void> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.restaurants.assertCatalogWritable(restId, manager);
-      const repo = manager.getRepository(Addon);
-      const addon = await repo
-        .createQueryBuilder('a')
-        .where('a.rest_id = :restId AND a.addon_id = :addonId', {
-          restId,
-          addonId,
-        })
-        .setLock('pessimistic_write')
-        .getOne();
+    await this.runWithDeadlockRetry(() =>
+      this.dataSource.transaction(async (manager) => {
+        await this.restaurants.assertCatalogWritable(restId, manager);
+        const repo = manager.getRepository(Addon);
+        const addon = await repo
+          .createQueryBuilder('a')
+          .where('a.rest_id = :restId AND a.addon_id = :addonId', {
+            restId,
+            addonId,
+          })
+          .setLock('pessimistic_write')
+          .getOne();
 
-      if (!addon) {
-        throw new ApiError(404, 'NOT_FOUND', 'Addon not found.');
-      }
+        if (!addon) {
+          throw new ApiError(404, 'NOT_FOUND', 'Addon not found.');
+        }
 
-      const activeLinkCount = await manager.getRepository(ProductAddon).count({
-        where: { rest_id: restId, addon_id: addonId, is_active: true },
-      });
-      if (activeLinkCount > 0) {
-        throw new ApiError(
-          409,
-          'CONFLICT',
-          `Cannot delete addon while it is linked to ${activeLinkCount} product(s). Unlink it from all products first.`,
-        );
-      }
+        const activeLinkCount = await manager
+          .getRepository(ProductAddon)
+          .count({
+            where: { rest_id: restId, addon_id: addonId, is_active: true },
+          });
+        if (activeLinkCount > 0) {
+          throw new ApiError(
+            409,
+            'CONFLICT',
+            `Cannot delete addon while it is linked to ${activeLinkCount} product(s). Unlink it from all products first.`,
+          );
+        }
 
-      await repo.delete({ rest_id: restId, addon_id: addonId });
-    });
+        // Remove parent cart_items that selected this addon instead of silently
+        // stripping only cart_item_addons via CASCADE and letting checkout proceed incomplete.
+        await this.beforeAddonDeleteHook?.(restId, addonId, manager);
+        await repo.delete({ rest_id: restId, addon_id: addonId });
+      }),
+    );
   }
 
   async listProductAddons(
@@ -1096,7 +1200,9 @@ export class CatalogService {
         expires_at: expiresAt,
       });
 
-      return repo.save(offer);
+      const saved = await repo.save(offer);
+      this.invalidateFeeds();
+      return saved;
     });
   }
 
@@ -1105,107 +1211,129 @@ export class CatalogService {
     offerId: string,
     dto: UpdateOfferDto,
   ): Promise<Offer> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.restaurants.assertCatalogWritable(restId, manager);
-      const repo = manager.getRepository(Offer);
-      const offer = await repo
-        .createQueryBuilder('o')
-        .where('o.rest_id = :restId AND o.offer_id = :offerId', {
-          restId,
-          offerId,
-        })
-        .setLock('pessimistic_write')
-        .getOne();
+    const { saved, previousImageUrl } = await this.dataSource.transaction(
+      async (manager) => {
+        await this.restaurants.assertCatalogWritable(restId, manager);
+        const repo = manager.getRepository(Offer);
+        const offer = await repo
+          .createQueryBuilder('o')
+          .where('o.rest_id = :restId AND o.offer_id = :offerId', {
+            restId,
+            offerId,
+          })
+          .setLock('pessimistic_write')
+          .getOne();
 
-      if (!offer) {
-        throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
-      }
-
-      const now = new Date();
-      const todayCairo = cairoDateString(now);
-      const previousStarts =
-        offer.starts_at instanceof Date
-          ? offer.starts_at
-          : new Date(offer.starts_at);
-      const previousStartDate = cairoDateString(previousStarts);
-
-      if (dto.offer_title !== undefined)
-        offer.offer_title = dto.offer_title.trim();
-      if (dto.offer_description !== undefined)
-        offer.offer_description = dto.offer_description;
-      if (dto.offer_image_url !== undefined)
-        offer.offer_image_url = dto.offer_image_url;
-      if (dto.is_active !== undefined) offer.is_active = dto.is_active;
-      if (dto.starts_at !== undefined) {
-        const nextStarts = new Date(dto.starts_at);
-        const nextStartDate = cairoDateString(nextStarts);
-        if (nextStartDate < todayCairo && nextStartDate !== previousStartDate) {
-          throw new ApiError(
-            422,
-            'VALIDATION_ERROR',
-            'starts_at cannot be earlier than today.',
-            { starts_at: ['Start date cannot be earlier than today.'] },
-          );
+        if (!offer) {
+          throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
         }
-        offer.starts_at = nextStarts;
-      }
-      if (dto.expires_at !== undefined)
-        offer.expires_at = new Date(dto.expires_at);
-      if (dto.initial_price !== undefined)
-        offer.initial_price = moneyAmount(dto.initial_price);
-      if (dto.real_price !== undefined)
-        offer.real_price = moneyAmount(dto.real_price);
 
-      // validate after merging
-      const finalInitial = offer.initial_price;
-      const finalReal = offer.real_price;
-      const finalStarts =
-        offer.starts_at instanceof Date
-          ? offer.starts_at
-          : new Date(offer.starts_at);
-      const finalExpires =
-        offer.expires_at instanceof Date
-          ? offer.expires_at
-          : new Date(offer.expires_at);
+        const oldImage = offer.offer_image_url ?? null;
+        const now = new Date();
+        const todayCairo = cairoDateString(now);
+        const previousStarts =
+          offer.starts_at instanceof Date
+            ? offer.starts_at
+            : new Date(offer.starts_at);
+        const previousStartDate = cairoDateString(previousStarts);
 
-      if (moneyCents(finalReal) > moneyCents(finalInitial)) {
-        throw new ApiError(
-          422,
-          'VALIDATION_ERROR',
-          'real_price must not exceed initial_price.',
-          {
-            real_price: [
-              'Sale price must be less than or equal to the initial price.',
-            ],
-          },
-        );
-      }
-      if (finalExpires <= finalStarts) {
-        throw new ApiError(
-          422,
-          'VALIDATION_ERROR',
-          'expires_at must be after starts_at.',
-          { expires_at: ['Expiry date must be on or after the start date.'] },
-        );
-      }
-      if (finalExpires <= now) {
-        if (dto.is_active === true) {
+        if (dto.offer_title !== undefined)
+          offer.offer_title = dto.offer_title.trim();
+        if (dto.offer_description !== undefined)
+          offer.offer_description = dto.offer_description;
+        if (dto.offer_image_url !== undefined)
+          offer.offer_image_url = dto.offer_image_url;
+        if (dto.is_active !== undefined) offer.is_active = dto.is_active;
+        if (dto.starts_at !== undefined) {
+          const nextStarts = new Date(dto.starts_at);
+          const nextStartDate = cairoDateString(nextStarts);
+          if (
+            nextStartDate < todayCairo &&
+            nextStartDate !== previousStartDate
+          ) {
+            throw new ApiError(
+              422,
+              'VALIDATION_ERROR',
+              'starts_at cannot be earlier than today.',
+              { starts_at: ['Start date cannot be earlier than today.'] },
+            );
+          }
+          offer.starts_at = nextStarts;
+        }
+        if (dto.expires_at !== undefined)
+          offer.expires_at = new Date(dto.expires_at);
+        if (dto.initial_price !== undefined)
+          offer.initial_price = moneyAmount(dto.initial_price);
+        if (dto.real_price !== undefined)
+          offer.real_price = moneyAmount(dto.real_price);
+
+        // validate after merging
+        const finalInitial = offer.initial_price;
+        const finalReal = offer.real_price;
+        const finalStarts =
+          offer.starts_at instanceof Date
+            ? offer.starts_at
+            : new Date(offer.starts_at);
+        const finalExpires =
+          offer.expires_at instanceof Date
+            ? offer.expires_at
+            : new Date(offer.expires_at);
+
+        if (moneyCents(finalReal) > moneyCents(finalInitial)) {
           throw new ApiError(
             422,
             'VALIDATION_ERROR',
-            'Cannot activate an expired offer.',
+            'real_price must not exceed initial_price.',
             {
-              is_active: [
-                'Cannot activate an expired offer. Extend the end date first.',
+              real_price: [
+                'Sale price must be less than or equal to the initial price.',
               ],
             },
           );
         }
-        offer.is_active = false;
-      }
+        if (finalExpires <= finalStarts) {
+          throw new ApiError(
+            422,
+            'VALIDATION_ERROR',
+            'expires_at must be after starts_at.',
+            {
+              expires_at: ['Expiry date must be on or after the start date.'],
+            },
+          );
+        }
+        if (finalExpires <= now) {
+          if (dto.is_active === true) {
+            throw new ApiError(
+              422,
+              'VALIDATION_ERROR',
+              'Cannot activate an expired offer.',
+              {
+                is_active: [
+                  'Cannot activate an expired offer. Extend the end date first.',
+                ],
+              },
+            );
+          }
+          offer.is_active = false;
+        }
 
-      return repo.save(offer);
-    });
+        const nextSaved = await repo.save(offer);
+        return {
+          saved: nextSaved,
+          previousImageUrl:
+            dto.offer_image_url !== undefined &&
+            oldImage &&
+            oldImage !== nextSaved.offer_image_url
+              ? oldImage
+              : null,
+        };
+      },
+    );
+    this.invalidateFeeds();
+    if (previousImageUrl) {
+      void this.imageCleanupHook?.(previousImageUrl);
+    }
+    return saved;
   }
 
   // --- Feature 09: Public Restaurant Menu ---
@@ -1455,6 +1583,9 @@ export class CatalogService {
     const catTitleById = new Map(
       categories.map((cat) => [cat.cat_id, cat.cat_title]),
     );
+    const catActiveById = new Map(
+      categories.map((cat) => [cat.cat_id, cat.is_active]),
+    );
     let activeCategories = 0;
     let inactiveCategories = 0;
     for (const cat of categories) {
@@ -1464,8 +1595,10 @@ export class CatalogService {
 
     let activeProducts = 0;
     let inactiveProducts = 0;
+    const isSellable = (prod: Product) =>
+      prod.is_active && Boolean(prod.cat_id && catActiveById.get(prod.cat_id));
     for (const prod of products) {
-      if (prod.is_active) activeProducts += 1;
+      if (isSellable(prod)) activeProducts += 1;
       else inactiveProducts += 1;
     }
 
@@ -1494,7 +1627,7 @@ export class CatalogService {
           ? (catTitleById.get(prod.cat_id) ?? 'أصناف أخرى')
           : 'غير مصنّف',
         price: prod.price,
-        is_active: prod.is_active,
+        is_active: isSellable(prod),
       })),
     };
   }

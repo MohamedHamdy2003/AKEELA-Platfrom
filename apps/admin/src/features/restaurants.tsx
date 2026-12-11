@@ -56,7 +56,7 @@ export function Restaurants({
       setDebouncedSearch(trimmed);
       setPage(1);
       setSelected(null);
-    }, 1000);
+    }, 350);
     return () => window.clearTimeout(timer);
   }, [searchInput, debouncedSearch]);
 

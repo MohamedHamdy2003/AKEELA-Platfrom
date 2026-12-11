@@ -86,3 +86,53 @@ test('wrong role never opens admin workspace and revokes returned session', asyn
   );
   assert.deepEqual(calls, ['/api/v1/auth/login', '/api/v1/auth/logout']);
 });
+test('wrong current password on PATCH /me/password keeps session active without refresh', async () => {
+  const calls: string[] = [];
+  let ended = 0;
+  const client = new ApiClient('/api/v1', 'Admin', async (url) => {
+    calls.push(String(url));
+    return new Response(
+      JSON.stringify({
+        success: false,
+        message: 'Current password is incorrect.',
+        error: { code: 'INVALID_CURRENT_PASSWORD' },
+      }),
+      { status: 401 },
+    );
+  });
+  client.onSessionEnd = () => {
+    ended++;
+  };
+  client.setSession(tokens);
+  await assert.rejects(
+    client.request('/me/password', {
+      method: 'PATCH',
+      body: { current_password: 'Wrong1', new_password: 'NewPassword2026' },
+    }),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.status === 401 &&
+      error.code === 'INVALID_CURRENT_PASSWORD',
+  );
+  assert.deepEqual(calls, ['/api/v1/me/password']);
+  assert.equal(ended, 0);
+});
+test('tokenForRealtime(true) forces token refresh even for unexpired JWT', async () => {
+  const futurePayload = Buffer.from(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 900 }),
+  ).toString('base64url');
+  const jwt = `eyJhbGciOiJIUzI1NiJ9.${futurePayload}.sig`;
+  let refreshed = 0;
+  const client = new ApiClient('/api/v1', 'Admin', async (url) => {
+    if (String(url).endsWith('/auth/refresh')) {
+      refreshed++;
+      return reply({ ...tokens, access_token: 'rotated' });
+    }
+    return reply({ ok: true });
+  });
+  client.setSession({ ...tokens, access_token: jwt });
+  assert.equal(await client.tokenForRealtime(false), jwt);
+  assert.equal(refreshed, 0);
+  assert.equal(await client.tokenForRealtime(true), 'rotated');
+  assert.equal(refreshed, 1);
+});

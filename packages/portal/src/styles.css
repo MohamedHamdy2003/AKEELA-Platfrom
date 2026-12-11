@@ -1,5 +1,6 @@
 .portal {
   --p-bg: #f6faf8;
+  --p-surface: #ffffff;
   --p-sidebar: #0e352a;
   --p-accent: #008657;
   --p-accent-soft: #e6f7ef;
@@ -738,7 +739,8 @@ bdi,
   min-width: 150px;
   flex: 1 1 175px;
 }
-.filters .field > span {
+.filters .field > span,
+.filters .field > .field-label {
   display: block;
   height: 20px;
   line-height: 20px;
@@ -819,7 +821,8 @@ bdi,
   gap: 6px;
   min-width: 0;
 }
-.field > span {
+.field > span,
+.field > .field-label {
   font-size: 12px;
   font-weight: 500;
 }
@@ -2156,6 +2159,7 @@ dialog p {
   font-size: var(--dashboard-type-table);
 }
 .portal[data-portal='admin'] .field > span,
+.portal[data-portal='admin'] .field > .field-label,
 .portal[data-portal='admin'] .page-title p,
 .portal[data-portal='admin'] .auth-card > p,
 .portal[data-portal='admin'] .metric > div > span,
@@ -2172,6 +2176,7 @@ dialog p {
 .portal[data-portal='admin'] .empty p,
 .portal[data-portal='admin'] .profile-data,
 .portal[data-portal='delivery'] .field > span,
+.portal[data-portal='delivery'] .field > .field-label,
 .portal[data-portal='delivery'] .page-title p,
 .portal[data-portal='delivery'] .auth-card > p,
 .portal[data-portal='delivery'] .metric > div > span,
@@ -2222,7 +2227,9 @@ dialog p {
   font-size: var(--dashboard-type-control);
 }
 .portal[data-portal='admin'] .filters .field > span,
+.portal[data-portal='admin'] .filters .field > .field-label,
 .portal[data-portal='delivery'] .filters .field > span,
+.portal[data-portal='delivery'] .filters .field > .field-label,
 .portal[data-portal='admin'] .filters .arabic-date legend,
 .portal[data-portal='delivery'] .filters .arabic-date legend {
   font-size: 12.5px;

@@ -2,7 +2,6 @@ import {
   OpenAPIObject,
   OperationObject,
   PathItemObject,
-  SchemaObject,
 } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import { responseExamples } from './examples';
 
@@ -64,6 +63,7 @@ function belongsToRole(path: string, role: SwaggerRole): boolean {
   if (
     role.slug === 'customer' &&
     (path === '/api/v1/auth/register' ||
+      path === '/api/v1/auth/delete-account' ||
       path === '/api/v1/restaurants' ||
       path.startsWith('/api/v1/restaurants/') ||
       path === '/api/v1/offers' ||
@@ -78,7 +78,8 @@ function belongsToRole(path: string, role: SwaggerRole): boolean {
 function feature(path: string): string {
   if (path.startsWith('/api/v1/auth/') || path === '/api/v1/me/password')
     return 'Authentication';
-  if (path === '/api/v1/me') return 'My Profile';
+  if (path === '/api/v1/me' || path === '/api/v1/customer/avatar')
+    return 'My Profile';
   if (
     path === '/api/v1/me/device-tokens' ||
     path.startsWith('/api/v1/me/device-tokens/') ||
@@ -232,33 +233,8 @@ export function createRoleDocument(
             email_verified_at: null,
           };
       }
-      // Other roles cannot submit the Customer-only avatar field to PATCH /me.
-      if (
-        role.slug !== 'customer' &&
-        path === '/api/v1/me' &&
-        method === 'patch'
-      ) {
-        const body = operation.requestBody;
-        if (body && !('$ref' in body)) {
-          for (const example of Object.values(
-            body.content['application/json']?.examples ?? {},
-          )) {
-            if (
-              !('$ref' in example) &&
-              example.value &&
-              typeof example.value === 'object'
-            )
-              delete example.value.cus_avatar_url;
-          }
-        }
-      }
     }
     document.paths[path] = scoped;
-  }
-  if (role.slug !== 'customer') {
-    const patch = document.components?.schemas?.PatchMeDto as
-      SchemaObject | undefined;
-    if (patch?.properties) delete patch.properties.cus_avatar_url;
   }
   document.tags = groupOrder
     .filter((group) => groups.has(group))

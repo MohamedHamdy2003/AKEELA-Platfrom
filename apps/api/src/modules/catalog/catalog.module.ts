@@ -1,5 +1,6 @@
-import { Module } from '@nestjs/common';
+import { Module, OnModuleInit } from '@nestjs/common';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
+import { RestaurantsService } from '../restaurants/restaurants.service';
 import { CatalogService } from './catalog.service';
 import { OfferExpirationScheduler } from './offer-expiration.scheduler';
 import { RestaurantCategoriesController } from './restaurant-categories.controller';
@@ -38,4 +39,20 @@ import { CatalogSearchService } from './search.service';
     RestaurantsFeedService,
   ],
 })
-export class CatalogModule {}
+export class CatalogModule implements OnModuleInit {
+  constructor(
+    private readonly restaurants: RestaurantsService,
+    private readonly catalog: CatalogService,
+    private readonly offersFeed: OffersFeedService,
+    private readonly restaurantsFeed: RestaurantsFeedService,
+  ) {}
+
+  onModuleInit(): void {
+    const invalidateAll = () => {
+      this.offersFeed.invalidate();
+      this.restaurantsFeed.invalidate();
+    };
+    this.restaurants.registerFeedInvalidator(invalidateAll);
+    this.catalog.registerFeedInvalidator(invalidateAll);
+  }
+}

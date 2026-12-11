@@ -13,13 +13,26 @@ export interface ExcelSheet {
 
 const encoder = new TextEncoder();
 
+const ILLEGAL_XML_CHARS =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+function stripIllegalXml(value: string): string {
+  return value.replace(ILLEGAL_XML_CHARS, '');
+}
+
 function escapeXml(value: string): string {
-  return value
+  return stripIllegalXml(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function sanitizeCellText(value: string): string {
+  const cleaned = stripIllegalXml(value);
+  return /^[=+\-@\t\r]/.test(cleaned) ? `'${cleaned}` : cleaned;
 }
 
 function columnLetter(index: number): string {
@@ -34,7 +47,9 @@ function columnLetter(index: number): string {
 }
 
 function sanitizeSheetName(name: string): string {
-  const cleaned = name.replace(/[\\/?*[\]:]/g, ' ').trim();
+  const cleaned = stripIllegalXml(name)
+    .replace(/[\\/?*[\]:]/g, ' ')
+    .trim();
   return (cleaned || 'Sheet').slice(0, 31);
 }
 
@@ -87,7 +102,7 @@ function buildWorksheetXml(sheet: ExcelSheet): string {
             return `<c r="${ref}" s="${s}"><v>${raw}</v></c>`;
           }
           const s = cellStyleIndex(row.style, false, false);
-          return `<c r="${ref}" t="inlineStr" s="${s}"><is><t xml:space="preserve">${escapeXml(String(raw))}</t></is></c>`;
+          return `<c r="${ref}" t="inlineStr" s="${s}"><is><t xml:space="preserve">${escapeXml(sanitizeCellText(String(raw)))}</t></is></c>`;
         })
         .join('');
       return `<row r="${rNum}"${heightAttr}>${cellsXml}</row>`;
@@ -336,6 +351,20 @@ function toNum(value: string | number | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function moneyToCents(value: string | number | null | undefined): bigint {
+  const raw = String(value ?? '').trim();
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?/.exec(raw);
+  if (!match) return 0n;
+  const sign = match[1] === '-' ? -1n : 1n;
+  const whole = BigInt(match[2]!);
+  const frac = BigInt((match[3] ?? '').padEnd(2, '0'));
+  return sign * (whole * 100n + frac);
+}
+
+function centsToNum(cents: bigint): number {
+  return Number(cents) / 100;
+}
+
 const generatedAtFormatter = new Intl.DateTimeFormat('ar-EG', {
   dateStyle: 'medium',
   timeStyle: 'short',
@@ -356,9 +385,10 @@ export function buildRestaurantEarningsWorkbook({
   analytics: AdminRestaurantAnalytics;
 }): Uint8Array {
   const kpis = analytics.kpis;
-  const generatedAt = generatedAtFormatter.format(
-    new Date(analytics.generated_at),
-  );
+  const parsedGeneratedAt = new Date(analytics.generated_at);
+  const generatedAt = Number.isNaN(parsedGeneratedAt.getTime())
+    ? '—'
+    : generatedAtFormatter.format(parsedGeneratedAt);
 
   const summarySheet: ExcelSheet = {
     name: 'ملخص المكاسب',
@@ -389,14 +419,16 @@ export function buildRestaurantEarningsWorkbook({
 
   let totalOrders = 0;
   let totalDelivered = 0;
-  let totalFood = 0;
-  let totalDelivery = 0;
-  let totalGmv = 0;
+  let totalFoodCents = 0n;
+  let totalDeliveryCents = 0n;
+  let totalGmvCents = 0n;
 
+  const dailyPeriodSuffix =
+    analytics.range === 'all' ? `${periodLabel} — آخر 90 يوماً` : periodLabel;
   const dailyRows: ExcelRow[] = [
     {
       cells: [
-        `التفصيل اليومي للمكاسب — ${restTitle} (${periodLabel})`,
+        `التفصيل اليومي للمكاسب — ${restTitle} (${dailyPeriodSuffix})`,
         '',
         '',
         '',
@@ -424,9 +456,9 @@ export function buildRestaurantEarningsWorkbook({
     const gmv = toNum(point.gross_gmv);
     totalOrders += point.orders;
     totalDelivered += point.delivered;
-    totalFood += food;
-    totalDelivery += fees;
-    totalGmv += gmv;
+    totalFoodCents += moneyToCents(point.food_revenue);
+    totalDeliveryCents += moneyToCents(point.delivery_fees);
+    totalGmvCents += moneyToCents(point.gross_gmv);
     dailyRows.push({
       cells: [point.date, point.orders, point.delivered, food, fees, gmv],
     });
@@ -437,15 +469,18 @@ export function buildRestaurantEarningsWorkbook({
       'الإجمالي',
       totalOrders,
       totalDelivered,
-      Math.round(totalFood * 100) / 100,
-      Math.round(totalDelivery * 100) / 100,
-      Math.round(totalGmv * 100) / 100,
+      centsToNum(totalFoodCents),
+      centsToNum(totalDeliveryCents),
+      centsToNum(totalGmvCents),
     ],
     style: 'total',
   });
 
   const dailySheet: ExcelSheet = {
-    name: 'التفصيل اليومي',
+    name:
+      analytics.range === 'all'
+        ? 'التفصيل اليومي (آخر 90 يوماً)'
+        : 'التفصيل اليومي',
     columns: [16, 16, 18, 24, 20, 22],
     rows: dailyRows,
   };

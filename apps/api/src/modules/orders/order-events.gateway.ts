@@ -23,7 +23,6 @@ const HANDSHAKE_MAX_IPS = 10_000;
 const SESSION_RECHECK_INTERVAL_MS = 30 * 1000;
 
 type Connection = {
-  token: string;
   actor: AuthActor;
   expiresAt: number;
   restId?: string;
@@ -57,6 +56,7 @@ export class OrderEventsGateway
 {
   private namespace?: Namespace;
   private sweepTimer?: NodeJS.Timeout;
+  private sweepInProgress = false;
   private readonly expiryTimers = new Map<string, NodeJS.Timeout>();
   private readonly pendingByUser = new Map<string, number>();
   private readonly connectedByUser = new Map<string, number>();
@@ -160,29 +160,35 @@ export class OrderEventsGateway
     >();
     if (!sessionIds.length) return valid;
 
-    const rows = (await this.db.query(
-      `SELECT
-        s.session_id::text AS session_id,
-        u.user_id::text AS user_id,
-        u.role AS role,
-        r.rest_id::text AS rest_id,
-        r.activation_status AS rest_activation_status,
-        dc.company_id::text AS company_id,
-        dc.is_active AS company_is_active
-      FROM auth_sessions s
-      INNER JOIN users u
-        ON u.user_id = s.user_id
-       AND u.is_active = true
-       AND u.email_verified_at IS NOT NULL
-      LEFT JOIN restaurant_profiles r
-        ON u.role = 'Restaurant' AND r.user_id = u.user_id
-      LEFT JOIN delivery_company_profiles dc
-        ON u.role = 'Delivery_Company' AND dc.user_id = u.user_id
-      WHERE s.session_id = ANY($1::uuid[])
-        AND s.revoked_at IS NULL
-        AND s.expires_at > NOW()`,
-      [sessionIds],
-    )) as BatchedSessionRow[];
+    const rows: BatchedSessionRow[] = [];
+    for (let i = 0; i < sessionIds.length; i += 500) {
+      const chunk = sessionIds.slice(i, i + 500);
+      const batchRows = (await this.db.query(
+        `SELECT
+          s.session_id::text AS session_id,
+          u.user_id::text AS user_id,
+          u.role AS role,
+          r.rest_id::text AS rest_id,
+          r.activation_status AS rest_activation_status,
+          dc.company_id::text AS company_id,
+          dc.is_active AS company_is_active
+        FROM auth_sessions s
+        INNER JOIN users u
+          ON u.user_id = s.user_id
+         AND u.is_active = true
+         AND u.email_verified_at IS NOT NULL
+         AND u.deleted_at IS NULL
+        LEFT JOIN restaurant_profiles r
+          ON u.role = 'Restaurant' AND r.user_id = u.user_id
+        LEFT JOIN delivery_company_profiles dc
+          ON u.role = 'Delivery_Company' AND dc.user_id = u.user_id
+        WHERE s.session_id = ANY($1::uuid[])
+          AND s.revoked_at IS NULL
+          AND s.expires_at > NOW()`,
+        [chunk],
+      )) as BatchedSessionRow[];
+      rows.push(...batchRows);
+    }
 
     for (const row of rows) {
       if (row.role === 'Restaurant') {
@@ -210,40 +216,81 @@ export class OrderEventsGateway
   }
 
   private async sweepActiveSessions(): Promise<void> {
+    if (this.sweepInProgress) return;
     const namespace = this.namespace;
     if (!namespace || namespace.sockets.size === 0) return;
-    const sockets = [...namespace.sockets.values()];
-    const activeConns: Connection[] = [];
-    for (const socket of sockets) {
-      const conn = socket.data.connection as Connection | undefined;
-      if (conn) activeConns.push(conn);
-    }
-    if (!activeConns.length) return;
-    let validBySession: Awaited<ReturnType<typeof this.validateSessionsBatch>>;
+    this.sweepInProgress = true;
     try {
-      validBySession = await this.validateSessionsBatch(activeConns);
-    } catch {
-      // Transient DB error: preserve active sockets until next sweep or notify check.
-      return;
+      const sockets = [...namespace.sockets.values()];
+      const activeConns: Connection[] = [];
+      for (const socket of sockets) {
+        const conn = socket.data.connection as Connection | undefined;
+        if (conn) activeConns.push(conn);
+      }
+      if (!activeConns.length) return;
+      let validBySession: Awaited<
+        ReturnType<typeof this.validateSessionsBatch>
+      >;
+      try {
+        validBySession = await this.validateSessionsBatch(activeConns);
+      } catch {
+        // Transient DB error: preserve active sockets until next sweep or notify check.
+        return;
+      }
+      const now = Date.now();
+      for (const socket of sockets) {
+        if (!socket.connected) continue;
+        const conn = socket.data.connection as Connection | undefined;
+        if (!conn) continue;
+        const fresh =
+          conn.expiresAt > now
+            ? validBySession.get(conn.actor.sessionId)
+            : undefined;
+        if (
+          !fresh ||
+          fresh.userId !== conn.actor.userId ||
+          fresh.role !== conn.actor.role
+        ) {
+          socket.disconnect(true);
+        } else {
+          conn.restId = fresh.restId;
+          conn.companyId = fresh.companyId;
+        }
+      }
+    } finally {
+      this.sweepInProgress = false;
     }
-    const now = Date.now();
-    for (const socket of sockets) {
-      if (!socket.connected) continue;
+  }
+
+  disconnectSession(sessionId: string): void {
+    const namespace = this.namespace;
+    if (!namespace) return;
+    for (const socket of namespace.sockets.values()) {
       const conn = socket.data.connection as Connection | undefined;
-      if (!conn) continue;
-      const fresh =
-        conn.expiresAt > now
-          ? validBySession.get(conn.actor.sessionId)
-          : undefined;
-      if (
-        !fresh ||
-        fresh.userId !== conn.actor.userId ||
-        fresh.role !== conn.actor.role
-      ) {
+      if (conn?.actor.sessionId === sessionId) {
         socket.disconnect(true);
-      } else {
-        conn.restId = fresh.restId;
-        conn.companyId = fresh.companyId;
+      }
+    }
+  }
+
+  disconnectUser(userId: string): void {
+    const namespace = this.namespace;
+    if (!namespace) return;
+    for (const socket of namespace.sockets.values()) {
+      const conn = socket.data.connection as Connection | undefined;
+      if (conn?.actor.userId === userId) {
+        socket.disconnect(true);
+      }
+    }
+  }
+
+  disconnectRestaurant(restId: string): void {
+    const namespace = this.namespace;
+    if (!namespace) return;
+    for (const socket of namespace.sockets.values()) {
+      const conn = socket.data.connection as Connection | undefined;
+      if (conn?.restId === restId) {
+        socket.disconnect(true);
       }
     }
   }
@@ -292,7 +339,7 @@ export class OrderEventsGateway
   private async context(token: string): Promise<Connection> {
     const authenticated = await this.auth.authenticateAccess(token);
     const actor = authenticated.actor;
-    const context: Connection = { token, ...authenticated };
+    const context: Connection = { ...authenticated };
     if (actor.role === 'Restaurant')
       context.restId = await this.restaurants.forOrderHandling(
         actor.userId,

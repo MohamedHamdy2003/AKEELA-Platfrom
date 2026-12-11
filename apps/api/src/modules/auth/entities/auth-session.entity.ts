@@ -15,6 +15,9 @@ import {
   onUpdate: 'RESTRICT',
 })
 @Check('ck_session_expiry', 'expires_at > created_at')
+@Index('uq_auth_sessions_user_session', ['user_id', 'session_id'], {
+  unique: true,
+})
 @Index('ix_session_user_revoked', ['user_id', 'revoked_at'])
 @Index('ix_auth_sessions_expires_at', ['expires_at'])
 @Index('ix_auth_sessions_revoked_at', ['revoked_at'], {

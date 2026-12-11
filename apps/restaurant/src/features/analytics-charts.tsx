@@ -186,7 +186,7 @@ export function RestaurantTrendChart({
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="rst-svg"
-            role="img"
+            role="group"
             aria-label={
               metric === 'revenue'
                 ? 'رسم بياني لإيرادات المطعم اليومية'
@@ -236,6 +236,12 @@ export function RestaurantTrendChart({
                 onFocus={() => setActiveIndex(0)}
                 onBlur={() => setActiveIndex(null)}
                 onClick={() => setActiveIndex((cur) => (cur === 0 ? null : 0))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setActiveIndex((cur) => (cur === 0 ? null : 0));
+                  }
+                }}
               />
             ) : (
               <>
@@ -287,6 +293,14 @@ export function RestaurantTrendChart({
                         cur === pt.index ? null : pt.index,
                       )
                     }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setActiveIndex((cur) =>
+                          cur === pt.index ? null : pt.index,
+                        );
+                      }
+                    }}
                   />
                   {(isActive || points.length <= 14) && (
                     <circle
@@ -375,7 +389,7 @@ export function RestaurantStatusDonut({
           <svg
             viewBox="0 0 160 160"
             className="rst-donut-svg"
-            role="img"
+            role="group"
             aria-label="توزيع حالات طلبات المطعم"
           >
             <circle
@@ -534,7 +548,7 @@ export function RestaurantPeakHoursChart({
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="rst-svg"
-          role="img"
+          role="group"
           aria-label="رسم بياني لساعات ذروة الطلبات في المطعم"
         >
           <line
@@ -578,6 +592,14 @@ export function RestaurantPeakHoursChart({
                     cur === point.hour ? null : point.hour,
                   )
                 }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setHoveredHour((cur) =>
+                      cur === point.hour ? null : point.hour,
+                    );
+                  }
+                }}
                 className="rst-hit"
               >
                 <rect

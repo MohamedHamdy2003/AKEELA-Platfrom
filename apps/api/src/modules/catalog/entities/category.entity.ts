@@ -22,6 +22,7 @@ import {
   onUpdate: 'RESTRICT',
 })
 @Check('ck_categories_display_order', 'display_order >= 0')
+@Check('ck_categories_title_trimmed', 'cat_title = btrim(cat_title)')
 export class Category {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })
   cat_id!: string;

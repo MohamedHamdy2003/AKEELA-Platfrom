@@ -3,10 +3,11 @@ import { DataSource, EntityManager, In } from 'typeorm';
 import { ApiError } from '../../common/http/api-error';
 import { AuthActor } from '../../common/http/current-actor.decorator';
 import { Semaphore } from '../../common/concurrency';
+import { FixedWindowRateLimiter } from '../../common/http/fixed-window-rate-limiter';
 import { UsersService } from '../users/users.service';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { DeliveryService } from '../delivery/delivery.service';
-import { Order } from '../orders/entities/order.entity';
+import { Order, OrderStatus } from '../orders/entities/order.entity';
 import { DeviceToken } from './entities/device-token.entity';
 import { FcmClient } from './fcm.client';
 import {
@@ -15,7 +16,17 @@ import {
 } from './notifications.dto';
 
 const MAX_TOKENS_PER_USER = 15;
-const SEND_CONCURRENCY = 8;
+const ORDER_SEND_CONCURRENCY = 8;
+const BROADCAST_SEND_CONCURRENCY = 6;
+const ROLE_BATCH_SIZE = 1000;
+const SYNC_BROADCAST_TOKEN_CAP = 50;
+const ADMIN_BROADCAST_LIMIT = 20;
+const ADMIN_BROADCAST_WINDOW_MS = 5 * 60 * 1000;
+const RESERVED_FCM_DATA_KEYS = new Set([
+  'from',
+  'notification',
+  'message_type',
+]);
 
 export interface PushPayload {
   title: string;
@@ -35,7 +46,12 @@ export interface DispatchSummary {
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
-  private readonly semaphore = new Semaphore(SEND_CONCURRENCY);
+  private readonly orderSemaphore = new Semaphore(ORDER_SEND_CONCURRENCY, 256);
+  private readonly broadcastSemaphore = new Semaphore(
+    BROADCAST_SEND_CONCURRENCY,
+    512,
+  );
+  private readonly adminSendLimiter = new FixedWindowRateLimiter(1_000);
 
   constructor(
     private readonly db: DataSource,
@@ -66,7 +82,8 @@ export class NotificationsService {
       !account ||
       account.role !== actor.role ||
       !account.is_active ||
-      !account.email_verified_at
+      !account.email_verified_at ||
+      account.deleted_at !== null
     ) {
       throw new ApiError(
         403,
@@ -94,8 +111,44 @@ export class NotificationsService {
   }
 
   async registerToken(actor: AuthActor, input: RegisterDeviceTokenDto) {
-    await this.assertActiveActor(actor);
     const saved = await this.db.transaction(async (manager) => {
+      // Lock user row first to serialize concurrent token cap pruning and account deletion/deactivation.
+      const account = await this.users.byId(
+        actor.userId,
+        manager,
+        'no_key_update',
+      );
+      if (
+        !account ||
+        account.role !== actor.role ||
+        !account.is_active ||
+        !account.email_verified_at ||
+        account.deleted_at !== null
+      ) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN',
+          'An active verified account is required.',
+        );
+      }
+
+      const [liveSession] = (await manager.query(
+        `SELECT 1 AS ok
+         FROM auth_sessions
+         WHERE session_id = $1
+           AND user_id = $2
+           AND revoked_at IS NULL
+           AND expires_at > NOW()`,
+        [actor.sessionId, actor.userId],
+      )) as Array<{ ok: number }>;
+      if (!liveSession) {
+        throw new ApiError(
+          401,
+          'UNAUTHENTICATED',
+          'Invalid or expired credentials.',
+        );
+      }
+
       const repo = manager.getRepository(DeviceToken);
       const now = new Date();
       const hasLabel = input.device_label !== undefined;
@@ -107,7 +160,11 @@ export class NotificationsService {
            user_id = EXCLUDED.user_id,
            session_id = EXCLUDED.session_id,
            platform = EXCLUDED.platform,
-           device_label = CASE WHEN $7::boolean THEN EXCLUDED.device_label ELSE device_tokens.device_label END,
+           device_label = CASE
+             WHEN device_tokens.user_id IS DISTINCT FROM EXCLUDED.user_id OR $7::boolean
+               THEN EXCLUDED.device_label
+             ELSE device_tokens.device_label
+           END,
            last_seen_at = EXCLUDED.last_seen_at,
            updated_at = NOW()
          RETURNING *`,
@@ -122,7 +179,18 @@ export class NotificationsService {
         ],
       )) as DeviceToken[];
 
-      // Enforce per-user device token cap by pruning oldest excess tokens.
+      // Remove tokens tied to already revoked or expired sessions first so stale
+      // sessions never evict active mobile devices under MAX_TOKENS_PER_USER.
+      await manager.query(
+        `DELETE FROM device_tokens dt
+         USING auth_sessions s
+         WHERE dt.user_id = $1
+           AND dt.session_id = s.session_id
+           AND (s.revoked_at IS NOT NULL OR s.expires_at <= NOW())`,
+        [actor.userId],
+      );
+
+      // Enforce per-user active device token cap by pruning oldest excess tokens.
       const userTokens = await repo.find({
         select: { token_id: true },
         where: { user_id: actor.userId },
@@ -141,7 +209,10 @@ export class NotificationsService {
 
   async unregisterToken(actor: AuthActor, tokenId: string): Promise<void> {
     await this.assertActiveActor(actor);
-    if (!/^[1-9]\d{0,18}$/.test(tokenId)) {
+    if (
+      !/^[1-9]\d{0,18}$/.test(tokenId) ||
+      BigInt(tokenId) > 9223372036854775807n
+    ) {
       throw new ApiError(404, 'NOT_FOUND', 'Device token not found.');
     }
     const result = await this.db
@@ -168,29 +239,21 @@ export class NotificationsService {
     }
   }
 
-  private async dispatchTokens(
+  private async dispatchBatch(
     tokens: DeviceToken[],
-    targetedUsers: number,
     payload: PushPayload,
-  ): Promise<DispatchSummary> {
+    semaphore: Semaphore,
+  ): Promise<{ sent: number; failed: number; pruned: number }> {
     if (!tokens.length || !this.fcm.isConfigured) {
-      return {
-        fcm_configured: this.fcm.isConfigured,
-        targeted_users: targetedUsers,
-        targeted_tokens: tokens.length,
-        sent: 0,
-        failed: 0,
-        pruned_tokens: 0,
-      };
+      return { sent: 0, failed: 0, pruned: 0 };
     }
-
     let sent = 0;
     let failed = 0;
     const deadTokenIds: string[] = [];
 
     await Promise.all(
       tokens.map((row) =>
-        this.semaphore.run(async () => {
+        semaphore.run(async () => {
           const result = await this.fcm.send({
             token: row.fcm_token,
             title: payload.title,
@@ -212,6 +275,31 @@ export class NotificationsService {
     if (deadTokenIds.length) {
       await this.pruneDeadTokens(deadTokenIds);
     }
+    return { sent, failed, pruned: deadTokenIds.length };
+  }
+
+  private async dispatchTokens(
+    tokens: DeviceToken[],
+    targetedUsers: number,
+    payload: PushPayload,
+    semaphore: Semaphore,
+  ): Promise<DispatchSummary> {
+    if (!tokens.length || !this.fcm.isConfigured) {
+      return {
+        fcm_configured: this.fcm.isConfigured,
+        targeted_users: targetedUsers,
+        targeted_tokens: tokens.length,
+        sent: 0,
+        failed: 0,
+        pruned_tokens: 0,
+      };
+    }
+
+    const { sent, failed, pruned } = await this.dispatchBatch(
+      tokens,
+      payload,
+      semaphore,
+    );
 
     return {
       fcm_configured: true,
@@ -219,13 +307,14 @@ export class NotificationsService {
       targeted_tokens: tokens.length,
       sent,
       failed,
-      pruned_tokens: deadTokenIds.length,
+      pruned_tokens: pruned,
     };
   }
 
   async sendToUsers(
     userIds: string[],
     payload: PushPayload,
+    semaphore: Semaphore = this.orderSemaphore,
   ): Promise<DispatchSummary> {
     const uniqueUserIds = [...new Set(userIds.filter(Boolean))];
     if (!uniqueUserIds.length) {
@@ -239,20 +328,31 @@ export class NotificationsService {
       };
     }
 
+    let eligibleUsers = 0;
     const tokens: DeviceToken[] = [];
     for (let i = 0; i < uniqueUserIds.length; i += 5000) {
+      const slice = uniqueUserIds.slice(i, i + 5000);
+      const [countRow] = (await this.db.query(
+        `SELECT COUNT(*)::int AS count
+         FROM users
+         WHERE user_id = ANY($1::bigint[])
+           AND is_active = true
+           AND email_verified_at IS NOT NULL
+           AND deleted_at IS NULL`,
+        [slice],
+      )) as Array<{ count: number }>;
+      eligibleUsers += Number(countRow?.count ?? 0);
+
       const batch = await this.db
         .getRepository(DeviceToken)
         .createQueryBuilder('dt')
         .innerJoin(
           'users',
           'u',
-          'u.user_id = dt.user_id AND u.is_active = true AND u.email_verified_at IS NOT NULL',
+          'u.user_id = dt.user_id AND u.is_active = true AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL',
         )
         .leftJoin('auth_sessions', 's', 's.session_id = dt.session_id')
-        .where('dt.user_id IN (:...userIds)', {
-          userIds: uniqueUserIds.slice(i, i + 5000),
-        })
+        .where('dt.user_id IN (:...ids)', { ids: slice })
         .andWhere(
           '(dt.session_id IS NULL OR (s.revoked_at IS NULL AND s.expires_at > NOW()))',
         )
@@ -260,7 +360,60 @@ export class NotificationsService {
       tokens.push(...batch);
     }
 
-    return this.dispatchTokens(tokens, uniqueUserIds.length, payload);
+    return this.dispatchTokens(tokens, eligibleUsers, payload, semaphore);
+  }
+
+  private async fetchRoleTokenPage(
+    role: 'Customer' | 'Restaurant' | 'Delivery_Company' | 'Admin',
+    afterTokenId: string,
+    limit: number,
+  ): Promise<DeviceToken[]> {
+    return this.db
+      .getRepository(DeviceToken)
+      .createQueryBuilder('dt')
+      .innerJoin(
+        'users',
+        'u',
+        'u.user_id = dt.user_id AND u.role = :role AND u.is_active = true AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL',
+        { role },
+      )
+      .leftJoin('auth_sessions', 's', 's.session_id = dt.session_id')
+      .where('dt.token_id > :afterTokenId', { afterTokenId })
+      .andWhere(
+        '(dt.session_id IS NULL OR (s.revoked_at IS NULL AND s.expires_at > NOW()))',
+      )
+      .orderBy('dt.token_id', 'ASC')
+      .take(limit)
+      .getMany();
+  }
+
+  private async runRoleBroadcastInBatches(
+    role: 'Customer' | 'Restaurant' | 'Delivery_Company' | 'Admin',
+    payload: PushPayload,
+  ): Promise<{ sent: number; failed: number; pruned: number }> {
+    let lastTokenId = '0';
+    let sent = 0;
+    let failed = 0;
+    let pruned = 0;
+    while (true) {
+      const page = await this.fetchRoleTokenPage(
+        role,
+        lastTokenId,
+        ROLE_BATCH_SIZE,
+      );
+      if (!page.length) break;
+      lastTokenId = page[page.length - 1]!.token_id;
+      const result = await this.dispatchBatch(
+        page,
+        payload,
+        this.broadcastSemaphore,
+      );
+      sent += result.sent;
+      failed += result.failed;
+      pruned += result.pruned;
+      if (page.length < ROLE_BATCH_SIZE) break;
+    }
+    return { sent, failed, pruned };
   }
 
   private async sendToRole(
@@ -270,7 +423,10 @@ export class NotificationsService {
     const [{ count }] = (await this.db.query(
       `SELECT COUNT(*)::int AS count
        FROM users
-       WHERE role = $1 AND is_active = true AND email_verified_at IS NOT NULL`,
+       WHERE role = $1
+         AND is_active = true
+         AND email_verified_at IS NOT NULL
+         AND deleted_at IS NULL`,
       [role],
     )) as [{ count: number }];
     const targetedUsers = Number(count ?? 0);
@@ -285,29 +441,76 @@ export class NotificationsService {
       };
     }
 
-    const tokens = await this.db
-      .getRepository(DeviceToken)
-      .createQueryBuilder('dt')
-      .innerJoin(
-        'users',
-        'u',
-        'u.user_id = dt.user_id AND u.role = :role AND u.is_active = true AND u.email_verified_at IS NOT NULL',
-        { role },
-      )
-      .leftJoin('auth_sessions', 's', 's.session_id = dt.session_id')
-      .where(
-        '(dt.session_id IS NULL OR (s.revoked_at IS NULL AND s.expires_at > NOW()))',
-      )
-      .getMany();
+    const [{ token_count }] = (await this.db.query(
+      `SELECT COUNT(*)::int AS token_count
+       FROM device_tokens dt
+       INNER JOIN users u
+         ON u.user_id = dt.user_id
+        AND u.role = $1
+        AND u.is_active = true
+        AND u.email_verified_at IS NOT NULL
+        AND u.deleted_at IS NULL
+       LEFT JOIN auth_sessions s ON s.session_id = dt.session_id
+       WHERE dt.session_id IS NULL
+          OR (s.revoked_at IS NULL AND s.expires_at > NOW())`,
+      [role],
+    )) as [{ token_count: number }];
+    const targetedTokens = Number(token_count ?? 0);
 
-    return this.dispatchTokens(tokens, targetedUsers, payload);
+    if (!targetedTokens || !this.fcm.isConfigured) {
+      return {
+        fcm_configured: this.fcm.isConfigured,
+        targeted_users: targetedUsers,
+        targeted_tokens: targetedTokens,
+        sent: 0,
+        failed: 0,
+        pruned_tokens: 0,
+      };
+    }
+
+    if (targetedTokens > SYNC_BROADCAST_TOKEN_CAP) {
+      // Stream large role broadcasts in background batches so HTTP returns well under
+      // reverse-proxy timeouts and order pushes stay isolated on orderSemaphore.
+      void this.runRoleBroadcastInBatches(role, payload)
+        .then((stats) => {
+          this.logger.log(
+            `Async role broadcast (${role}) finished: sent=${stats.sent}, failed=${stats.failed}, pruned=${stats.pruned}.`,
+          );
+        })
+        .catch((error) => {
+          this.logger.warn(
+            `Async role broadcast (${role}) failed: ${String(error)}`,
+          );
+        });
+      return {
+        fcm_configured: true,
+        targeted_users: targetedUsers,
+        targeted_tokens: targetedTokens,
+        sent: 0,
+        failed: 0,
+        pruned_tokens: 0,
+      };
+    }
+
+    const result = await this.runRoleBroadcastInBatches(role, payload);
+    return {
+      fcm_configured: true,
+      targeted_users: targetedUsers,
+      targeted_tokens: targetedTokens,
+      sent: result.sent,
+      failed: result.failed,
+      pruned_tokens: result.pruned,
+    };
   }
 
   async notifyOrderEvent(
     event: 'order.created' | 'order.updated',
     order: Order,
+    previousStatus?: OrderStatus,
   ): Promise<void> {
     if (!this.fcm.isConfigured) return;
+    // Do not resend status-change push alerts when only driver_id changed on Picked_Up.
+    if (event === 'order.updated' && previousStatus === order.status) return;
     try {
       const baseData: Record<string, string> = {
         type: event,
@@ -462,6 +665,21 @@ export class NotificationsService {
     }
     await this.assertActiveActor(actor);
 
+    if (process.env.NODE_ENV !== 'test') {
+      const rate = this.adminSendLimiter.consume(
+        actor.userId,
+        ADMIN_BROADCAST_LIMIT,
+        ADMIN_BROADCAST_WINDOW_MS,
+      );
+      if (!rate.allowed) {
+        throw new ApiError(
+          429,
+          'RATE_LIMITED',
+          'Too many notification broadcasts. Try again in a few minutes.',
+        );
+      }
+    }
+
     const hasUser = Boolean(input.user_id);
     const hasRole = Boolean(input.role);
     if (hasUser === hasRole) {
@@ -483,11 +701,20 @@ export class NotificationsService {
         );
       }
       for (const [k, v] of entries) {
-        if (typeof v !== 'string' || k.length > 64 || v.length > 256) {
+        const lower = k.toLowerCase();
+        if (
+          typeof v !== 'string' ||
+          k.length === 0 ||
+          k.length > 64 ||
+          v.length > 256 ||
+          RESERVED_FCM_DATA_KEYS.has(lower) ||
+          lower.startsWith('google.') ||
+          lower.startsWith('gcm.')
+        ) {
           throw new ApiError(
             422,
             'VALIDATION_ERROR',
-            'Each data entry must have a string key (<= 64 chars) and string value (<= 256 chars).',
+            'Each data entry must have a non-empty non-reserved string key (<= 64 chars) and string value (<= 256 chars).',
           );
         }
         sanitizedData[k] = v;
@@ -502,10 +729,14 @@ export class NotificationsService {
 
     if (input.user_id) {
       const target = await this.users.byId(input.user_id);
-      if (!target) {
+      if (!target || target.deleted_at !== null) {
         throw new ApiError(404, 'NOT_FOUND', 'Target user not found.');
       }
-      return this.sendToUsers([target.user_id], payload);
+      return this.sendToUsers(
+        [target.user_id],
+        payload,
+        this.broadcastSemaphore,
+      );
     }
     return this.sendToRole(input.role!, payload);
   }

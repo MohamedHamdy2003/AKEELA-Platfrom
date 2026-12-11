@@ -141,6 +141,14 @@ try {
     if ((await get(`${base}/api/v1/${route}`, ca)).status !== 404)
       throw Error('Production Swagger must be disabled by default: ' + route);
   }
+  const delPage = await get(`${base}/account-deletion`, ca);
+  if (
+    delPage.status !== 200 ||
+    delPage.headers['x-frame-options'] !== 'DENY' ||
+    delPage.headers['referrer-policy'] !== 'no-referrer' ||
+    !delPage.body.toString().includes('delete-form')
+  )
+    throw Error('Account deletion public page check failed');
   const redirect = await get(`http://localhost:${httpPort}/api/v1/health/live`);
   for (const app of ['admin', 'vendor', 'delivery']) {
     const page = await get(`${base}/${app}/`, ca);
@@ -187,9 +195,11 @@ try {
   const first = await get(`${base}/images/${filename}`, ca);
   if (
     first.status !== 200 ||
-    !first.headers['content-type']?.startsWith('image/webp')
+    !first.headers['content-type']?.startsWith('image/webp') ||
+    !first.headers['cache-control']?.includes('immutable') ||
+    !first.headers['content-security-policy']?.includes('sandbox')
   )
-    throw Error('Image serving failed');
+    throw Error('Image serving or security headers failed');
   docker([
     'up',
     '-d',

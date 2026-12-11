@@ -33,6 +33,14 @@ body:json {
   }
 }
 
+script:post-response {
+  if (res.getStatus() === 201) {
+    const data = res.getBody()?.data;
+    if (data?.user_id) bru.setVar('user_id', data.user_id);
+    if (data?.profile?.rest_id) bru.setVar('rest_id', data.profile.rest_id);
+  }
+}
+
 tests {
   test('Successful register restaurant', function () {
     expect(res.getStatus()).to.equal(201);

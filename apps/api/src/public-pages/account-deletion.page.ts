@@ -1,5 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import { FixedWindowRateLimiter } from '../common/http/fixed-window-rate-limiter';
+
+const accountDeletionPageLimiter = new FixedWindowRateLimiter(10_000);
+const PAGE_LIMIT_PER_MINUTE = 60;
+const PAGE_WINDOW_MS = 60_000;
 
 function renderAccountDeletionHtml(nonce: string, initialLang: 'ar' | 'en') {
   const isEn = initialLang === 'en';
@@ -371,6 +376,7 @@ function renderAccountDeletionHtml(nonce: string, initialLang: 'ar' | 'en') {
 
       let lang = document.documentElement.lang === 'en' ? 'en' : 'ar';
       let busy = false;
+      let activeBanner = { kind: '', key: '' };
 
       const $ = (id) => document.getElementById(id);
       const banner = $('status-banner');
@@ -381,9 +387,10 @@ function renderAccountDeletionHtml(nonce: string, initialLang: 'ar' | 'en') {
       const checkEl = $('confirm-check');
       const submitBtn = $('submit-btn');
 
-      function setBanner(kind, text) {
+      function setBanner(kind, key) {
+        activeBanner = { kind: kind || '', key: key || '' };
         banner.className = 'banner' + (kind ? ' is-' + kind : '');
-        banner.textContent = text || '';
+        banner.textContent = key ? (COPY[lang][key] || '') : '';
       }
 
       function applyLang(next) {
@@ -413,6 +420,9 @@ function renderAccountDeletionHtml(nonce: string, initialLang: 'ar' | 'en') {
         $('t-inapp-title').textContent = c.inAppTitle;
         $('t-inapp-body').textContent = c.inAppBody;
         $('t-footer').textContent = c.footer;
+        if (activeBanner.key) {
+          banner.textContent = c[activeBanner.key] || '';
+        }
       }
 
       $('btn-ar').addEventListener('click', () => applyLang('ar'));
@@ -422,79 +432,43 @@ function renderAccountDeletionHtml(nonce: string, initialLang: 'ar' | 'en') {
         togglePw.textContent = pwEl.type === 'password' ? COPY[lang].show : COPY[lang].hide;
       });
 
-      async function logoutQuietly(token) {
-        if (!token) return;
-        try {
-          await fetch('/api/v1/auth/logout', {
-            method: 'POST',
-            headers: { Authorization: 'Bearer ' + token }
-          });
-        } catch (_) {}
-      }
-
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (busy) return;
-        const c = COPY[lang];
         const email = emailEl.value.trim();
         const password = pwEl.value;
         if (!email || !password || !checkEl.checked) {
-          setBanner('error', c.errFields);
+          setBanner('error', 'errFields');
           return;
         }
         busy = true;
         submitBtn.disabled = true;
-        submitBtn.textContent = c.submitting;
+        submitBtn.textContent = COPY[lang].submitting;
         setBanner('', '');
-        let accessToken = '';
         try {
-          const loginRes = await fetch('/api/v1/auth/login', {
+          const delRes = await fetch('/api/v1/auth/delete-account', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email, password })
           });
-          const loginBody = await loginRes.json().catch(() => ({}));
-          if (!loginRes.ok) {
-            const code = loginBody && loginBody.error && loginBody.error.code;
-            if (loginRes.status === 429) setBanner('error', c.errRate);
-            else if (code === 'EMAIL_NOT_VERIFIED') setBanner('error', c.errUnverified);
-            else if (loginRes.status === 403) setBanner('error', c.errInactive);
-            else if (loginRes.status === 401 || loginRes.status === 422) setBanner('error', c.errCredentials);
-            else setBanner('error', c.errGeneric);
-            return;
-          }
-          accessToken = (loginBody.data && loginBody.data.tokens && loginBody.data.tokens.access_token) || '';
-          const role = loginBody.data && loginBody.data.user && loginBody.data.user.role;
-          if (role !== 'Customer') {
-            await logoutQuietly(accessToken);
-            setBanner('error', c.errNotCustomer);
-            return;
-          }
-          const delRes = await fetch('/api/v1/me', {
-            method: 'DELETE',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + accessToken
-            },
-            body: JSON.stringify({ password })
-          });
           const delBody = await delRes.json().catch(() => ({}));
           if (!delRes.ok) {
-            await logoutQuietly(accessToken);
             const code = delBody && delBody.error && delBody.error.code;
-            if (code === 'ACTIVE_ORDER_EXISTS') setBanner('error', c.errActiveOrder);
-            else if (delRes.status === 429) setBanner('error', c.errRate);
-            else if (delRes.status === 403) setBanner('error', c.errNotCustomer);
-            else setBanner('error', c.errGeneric);
+            const msg = String((delBody && delBody.message) || '').toLowerCase();
+            if (code === 'ACTIVE_ORDER_EXISTS') setBanner('error', 'errActiveOrder');
+            else if (delRes.status === 429) setBanner('error', 'errRate');
+            else if (delRes.status === 403 && msg.includes('only customer')) setBanner('error', 'errNotCustomer');
+            else if (delRes.status === 403) setBanner('error', 'errInactive');
+            else if (delRes.status === 401 || delRes.status === 422) setBanner('error', 'errCredentials');
+            else setBanner('error', 'errGeneric');
             return;
           }
           form.reset();
           pwEl.type = 'password';
-          togglePw.textContent = c.show;
-          setBanner('success', c.success);
+          togglePw.textContent = COPY[lang].show;
+          setBanner('success', 'success');
         } catch (_) {
-          await logoutQuietly(accessToken);
-          setBanner('error', COPY[lang].errGeneric);
+          setBanner('error', 'errGeneric');
         } finally {
           busy = false;
           submitBtn.disabled = false;
@@ -513,6 +487,18 @@ export function registerAccountDeletionPage(expressApp: Express): void {
   expressApp.get(
     ['/account-deletion', '/account-deletion/'],
     (req: Request, res: Response) => {
+      if (process.env.NODE_ENV !== 'test') {
+        const rate = accountDeletionPageLimiter.consume(
+          req.ip || 'unknown',
+          PAGE_LIMIT_PER_MINUTE,
+          PAGE_WINDOW_MS,
+        );
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+          res.status(429).send('Too many requests. Please try again shortly.');
+          return;
+        }
+      }
       const nonce = randomBytes(16).toString('base64');
       const initialLang = req.query.lang === 'en' ? 'en' : 'ar';
       res.setHeader('Content-Type', 'text/html; charset=utf-8');

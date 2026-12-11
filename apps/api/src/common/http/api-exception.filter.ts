@@ -87,6 +87,23 @@ export class ApiExceptionFilter implements ExceptionFilter {
         : 'A conflicting record already exists.';
     } else if (
       error instanceof QueryFailedError &&
+      (error.driverError as { code?: string } | undefined)?.code === '23503'
+    ) {
+      status = 409;
+      code = 'CONFLICT';
+      message =
+        'A referenced record is missing or no longer available. Refresh and try again.';
+    } else if (
+      error instanceof QueryFailedError &&
+      ['40001', '40P01'].includes(
+        (error.driverError as { code?: string } | undefined)?.code ?? '',
+      )
+    ) {
+      status = 409;
+      code = 'CONFLICT';
+      message = 'A concurrent change occurred. Refresh and try again.';
+    } else if (
+      error instanceof QueryFailedError &&
       (error.driverError as { code?: string } | undefined)?.code === '57014'
     ) {
       status = 504;

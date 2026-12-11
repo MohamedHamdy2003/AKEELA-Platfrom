@@ -123,6 +123,7 @@ export function RestaurantWorkspace({
     date_to: string;
   } | null>(null);
   const [dateWarning, setDateWarning] = useState('');
+  const [exportError, setExportError] = useState<unknown>(null);
 
   const restId = restaurant.profile.rest_id;
 
@@ -179,6 +180,16 @@ export function RestaurantWorkspace({
       setDateWarning('تاريخ البداية لا يمكن أن يكون بعد تاريخ النهاية.');
       return;
     }
+    const fromMs = Date.parse(`${customFrom}T00:00:00Z`);
+    const toMs = Date.parse(`${customTo}T00:00:00Z`);
+    if (
+      Number.isNaN(fromMs) ||
+      Number.isNaN(toMs) ||
+      Math.round((toMs - fromMs) / 86_400_000) + 1 > 366
+    ) {
+      setDateWarning('الفترة المخصصة لا يمكن أن تتجاوز 366 يوماً.');
+      return;
+    }
     setDateWarning('');
     setAppliedCustom({ date_from: customFrom, date_to: customTo });
   };
@@ -192,16 +203,21 @@ export function RestaurantWorkspace({
 
   const handleExportExcel = async () => {
     if (!data || !canExport) return;
-    const { downloadRestaurantEarningsExcel } =
-      await import('../lib/excel-export');
-    downloadRestaurantEarningsExcel({
-      restId,
-      restTitle: restaurant.profile.rest_title,
-      ownerName: restaurant.owner?.full_name ?? 'غير متاح',
-      periodLabel,
-      periodSlug,
-      analytics: data,
-    });
+    setExportError(null);
+    try {
+      const { downloadRestaurantEarningsExcel } =
+        await import('../lib/excel-export');
+      downloadRestaurantEarningsExcel({
+        restId,
+        restTitle: restaurant.profile.rest_title,
+        ownerName: restaurant.owner?.full_name ?? 'غير متاح',
+        periodLabel,
+        periodSlug,
+        analytics: data,
+      });
+    } catch (cause) {
+      setExportError(cause);
+    }
   };
 
   const trendSeries = useMemo(
@@ -414,6 +430,7 @@ export function RestaurantWorkspace({
             </div>
           </section>
 
+          {Boolean(exportError) && <Failure error={exportError} />}
           {Boolean(analytics.error) && (
             <Failure error={analytics.error} retry={analytics.reload} />
           )}
@@ -569,7 +586,11 @@ export function RestaurantWorkspace({
               </section>
 
               <div className="adm-grid-primary">
-                <TrendChart series={trendSeries} />
+                <TrendChart
+                  series={trendSeries}
+                  metricTitle="صافي مبيعات الطعام المُسلّمة يومياً (EGP)"
+                  metricTooltipLabel="صافي مبيعات الطعام"
+                />
                 <StatusDonutChart
                   counts={data.status_breakdown}
                   onSelectOrders={(status) => {
@@ -634,12 +655,14 @@ export function RestaurantWorkspace({
                     <p className="adm-card-sub">
                       نفس البيانات التي يتم تصديرها في ملف Excel للفترة:{' '}
                       {periodLabel}
+                      {data.range === 'all' ? ' (آخر 90 يوماً)' : ''}
                     </p>
                   </div>
                   <button
                     type="button"
                     className="button primary compact"
-                    onClick={handleExportExcel}
+                    disabled={!canExport}
+                    onClick={() => void handleExportExcel()}
                   >
                     <Download size={15} aria-hidden="true" />
                     تحميل Excel (.xlsx)
@@ -700,6 +723,7 @@ export function RestaurantWorkspace({
           restId={restId}
           revision={revision}
           initialStatus={ordersStatusFilter}
+          onInitialStatusConsumed={() => setOrdersStatusFilter('')}
         />
       )}
 
@@ -856,10 +880,12 @@ function RestaurantOrdersTab({
   restId,
   revision,
   initialStatus = '',
+  onInitialStatusConsumed,
 }: {
   restId: string;
   revision: number;
   initialStatus?: string;
+  onInitialStatusConsumed?: () => void;
 }) {
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState({
@@ -868,14 +894,19 @@ function RestaurantOrdersTab({
     date_to: '',
   });
   useEffect(() => {
-    setFilters((current) => ({ ...current, status: initialStatus }));
-    setPage(1);
-  }, [initialStatus]);
+    if (initialStatus !== '') {
+      setFilters((current) => ({ ...current, status: initialStatus }));
+      setPage(1);
+      onInitialStatusConsumed?.();
+    }
+  }, [initialStatus, onInitialStatusConsumed]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [resetSpin, setResetSpin] = useState(0);
 
-  const hasCompleteDateRange = Boolean(filters.date_from && filters.date_to);
+  const hasInvalidDateOrder = Boolean(
+    filters.date_from && filters.date_to && filters.date_from > filters.date_to,
+  );
   const list = useResource<OrderSummary[]>(
     api,
     '/admin/orders' +
@@ -884,8 +915,8 @@ function RestaurantOrdersTab({
         page,
         per_page: 10,
         status: filters.status,
-        date_from: hasCompleteDateRange ? filters.date_from : '',
-        date_to: hasCompleteDateRange ? filters.date_to : '',
+        date_from: hasInvalidDateOrder ? '' : filters.date_from,
+        date_to: hasInvalidDateOrder ? '' : filters.date_to,
       }),
     revision + tick,
   );

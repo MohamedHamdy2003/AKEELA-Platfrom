@@ -25,6 +25,7 @@ export interface User {
   role: string;
   is_active: boolean;
   email_verified_at: string | null;
+  deleted_at?: string | null;
   profile: Record<string, unknown>;
 }
 export type OrderStatus =

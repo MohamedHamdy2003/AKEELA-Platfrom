@@ -126,6 +126,19 @@ export const operations: OperationDoc[] = [
     },
   },
   {
+    method: 'post',
+    path: '/api/v1/auth/delete-account',
+    tag: '01. Authentication and My Profile',
+    summary:
+      'Permanently delete a Customer account using email and password credentials without a session token (supports unverified accounts).',
+    status: 200,
+    model: 'Message',
+    bodyExample: {
+      email: 'ahmed@example.com',
+      password: 'ExamplePassword!2026',
+    },
+  },
+  {
     method: 'get',
     path: '/api/v1/me',
     tag: '01. Authentication and My Profile',
@@ -138,13 +151,12 @@ export const operations: OperationDoc[] = [
     path: '/api/v1/me',
     tag: '01. Authentication and My Profile',
     summary:
-      'Update allowed profile fields, including full name, phone, and customer avatar.',
+      'Update allowed account fields (`full_name` and `phone`). Manage Customer avatar via PUT/DELETE /customer/avatar.',
     status: 200,
     model: 'User',
     bodyExample: {
       full_name: 'Ahmed Ali',
       phone: '+201000000001',
-      cus_avatar_url: 'https://example.com/avatar.jpg',
     },
   },
   {
@@ -910,9 +922,19 @@ export const operations: OperationDoc[] = [
     method: 'put',
     path: '/api/v1/customer/avatar',
     tag: '15. Image Uploads',
-    summary: 'Upload Customer avatar.',
+    summary:
+      'Upload or replace the signed-in Customer avatar (multipart/form-data file field).',
     status: 200,
     model: 'ImageUpload',
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/customer/avatar',
+    tag: '15. Image Uploads',
+    summary:
+      'Remove the signed-in Customer avatar and clear cus_avatar_url to null.',
+    status: 200,
+    model: 'Message',
   },
   {
     method: 'put',

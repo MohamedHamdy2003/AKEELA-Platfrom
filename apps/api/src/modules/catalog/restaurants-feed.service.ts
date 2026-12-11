@@ -65,13 +65,21 @@ export class RestaurantsFeedService {
     private readonly config: ConfigService<Environment, true>,
   ) {}
 
+  invalidate(): void {
+    this.cache.clear();
+  }
+
   async listPublicRestaurantsFeed(options: {
     skip: number;
     take: number;
     openOnly?: boolean;
   }): Promise<{ items: PublicRestaurantResponse[]; total: number }> {
     const openOnly = options.openOnly ?? false;
-    if (this.config.get('NODE_ENV', { infer: true }) === 'test') {
+    if (
+      this.config.get('NODE_ENV', { infer: true }) === 'test' ||
+      options.skip > 200 ||
+      options.take > 50
+    ) {
       return this.queryFeed({
         skip: options.skip,
         take: options.take,
@@ -134,14 +142,15 @@ export class RestaurantsFeedService {
           ord.rest_id,
           ord.customer_id,
           COUNT(*) FILTER (
-            WHERE ord.status NOT IN ('Cancelled', 'Rejected', 'Failed')
+            WHERE ord.status IN ('Accepted', 'Picked_Up', 'Delivered')
           )::int AS valid_30d,
           COUNT(*) FILTER (
-            WHERE ord.status NOT IN ('Cancelled', 'Rejected', 'Failed')
+            WHERE ord.status IN ('Accepted', 'Picked_Up', 'Delivered')
               AND ord.created_at >= ($1::timestamptz - INTERVAL '7 days')
           )::int AS valid_7d,
           COUNT(*) FILTER (
-            WHERE ord.status <> 'Cancelled'
+            WHERE ord.status IN ('Accepted', 'Picked_Up', 'Delivered', 'Rejected', 'Failed')
+               OR (ord.status = 'Pending' AND ord.created_at < ($1::timestamptz - INTERVAL '30 minutes'))
           )::int AS decided_30d
         FROM orders ord
         WHERE ord.created_at >= ($1::timestamptz - INTERVAL '30 days')

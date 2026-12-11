@@ -293,9 +293,11 @@ export class CatalogSearchService {
     const catMatch = buildColumnMatchSql(catNorm, ctx.terms, params, false);
 
     const extraFilters: string[] = [];
+    let restParam: string | null = null;
     if (ctx.restId) {
       params.push(ctx.restId);
-      extraFilters.push(`r.rest_id = $${params.length}`);
+      restParam = `$${params.length}`;
+      extraFilters.push(`r.rest_id = ${restParam}`);
     }
     if (ctx.openOnly) {
       extraFilters.push(openExpr);
@@ -319,7 +321,27 @@ export class CatalogSearchService {
       )
     `;
 
+    // Split single-table match predicates across UNION branches so PostgreSQL can use
+    // ix_search_products_name_trgm, ix_search_products_desc_trgm, and ix_search_categories_title_trgm.
     const sql = `
+      WITH matched_products AS (
+        SELECT p.prod_id
+        FROM products p
+        WHERE p.is_active = true
+          AND p.cat_id IS NOT NULL
+          ${restParam ? `AND p.rest_id = ${restParam}` : ''}
+          AND (${nameMatch} OR ${descMatch})
+        UNION
+        SELECT p.prod_id
+        FROM categories c
+        INNER JOIN products p
+          ON p.rest_id = c.rest_id
+         AND p.cat_id = c.cat_id
+         AND p.is_active = true
+        WHERE c.is_active = true
+          ${restParam ? `AND c.rest_id = ${restParam}` : ''}
+          AND ${catMatch}
+      )
       SELECT
         p.prod_id::text AS prod_id,
         p.cat_id::text AS cat_id,
@@ -333,7 +355,9 @@ export class CatalogSearchService {
         r.rest_image_url_mobile,
         ${openExpr} AS is_open,
         COUNT(*) OVER()::int AS total_matches
-      FROM products p
+      FROM matched_products mp
+      INNER JOIN products p
+        ON p.prod_id = mp.prod_id
       INNER JOIN categories c
         ON c.cat_id = p.cat_id
        AND c.rest_id = p.rest_id
@@ -347,10 +371,7 @@ export class CatalogSearchService {
        AND u.role = 'Restaurant'
        AND u.is_active = true
        AND u.email_verified_at IS NOT NULL
-      WHERE p.is_active = true
-        AND p.cat_id IS NOT NULL
-        AND (${nameMatch} OR ${descMatch} OR ${catMatch})
-        ${extraFilters.length ? `AND ${extraFilters.join(' AND ')}` : ''}
+      ${extraFilters.length ? `WHERE ${extraFilters.join(' AND ')}` : ''}
       ORDER BY ${scoreExpr} DESC, is_open DESC, p.prod_id DESC
       LIMIT ${limitParam}
     `;
@@ -709,62 +730,88 @@ export class CatalogSearchService {
           SUM(offer_matches)::int AS offer_matches
         FROM signals
         GROUP BY rest_id
+      ),
+      ranked_restaurants AS (
+        SELECT
+          r.rest_id,
+          r.rest_title,
+          r.rest_description,
+          r.rest_image_url_mobile,
+          r.rest_address,
+          r.longitude,
+          r.latitude,
+          r.opens_at,
+          r.closes_at,
+          ${openExpr} AS is_open,
+          a.matched_name,
+          a.matched_desc,
+          a.cat_matches,
+          a.prod_matches,
+          a.offer_matches,
+          COUNT(*) OVER()::int AS total_matches,
+          (
+            CASE
+              WHEN ${restTitleNorm} = $1 THEN 130
+              WHEN ${restTitleNorm} LIKE $2 ESCAPE '\\' THEN 105
+              WHEN ${restTitleNorm} LIKE $3 ESCAPE '\\' THEN 85
+              WHEN a.matched_name THEN 60 + (word_similarity($1, ${restTitleNorm}) * 25)
+              ELSE 0
+            END
+            + CASE WHEN a.matched_desc THEN 30 ELSE 0 END
+            + CASE WHEN a.cat_matches > 0 THEN 40 ELSE 0 END
+            + CASE WHEN a.prod_matches > 0 THEN 35 + LEAST(a.prod_matches, 10) * 3 ELSE 0 END
+            + CASE WHEN a.offer_matches > 0 THEN 28 + LEAST(a.offer_matches, 5) * 2 ELSE 0 END
+            + CASE WHEN ${openExpr} THEN 12 ELSE 0 END
+          ) AS rank_score
+        FROM aggregated a
+        INNER JOIN restaurant_profiles r
+          ON r.rest_id = a.rest_id
+         AND r.activation_status = 'Active'
+         AND r.is_active = true
+        INNER JOIN users u
+          ON u.user_id = r.user_id
+         AND u.role = 'Restaurant'
+         AND u.is_active = true
+         AND u.email_verified_at IS NOT NULL
+        ${extraFilters.length ? `WHERE ${extraFilters.join(' AND ')}` : ''}
+        ORDER BY
+          rank_score DESC,
+          is_open DESC,
+          (a.prod_matches + a.offer_matches + a.cat_matches) DESC,
+          r.rest_id ASC
+        LIMIT ${limitParam}
       )
       SELECT
-        r.rest_id::text AS rest_id,
-        r.rest_title,
-        r.rest_description,
-        r.rest_image_url_mobile,
-        r.rest_address,
-        r.longitude::text AS longitude,
-        r.latitude::text AS latitude,
-        r.opens_at::text AS opens_at,
-        r.closes_at::text AS closes_at,
-        ${openExpr} AS is_open,
+        rr.rest_id::text AS rest_id,
+        rr.rest_title,
+        rr.rest_description,
+        rr.rest_image_url_mobile,
+        rr.rest_address,
+        rr.longitude::text AS longitude,
+        rr.latitude::text AS latitude,
+        rr.opens_at::text AS opens_at,
+        rr.closes_at::text AS closes_at,
+        rr.is_open,
         (
           SELECT COUNT(*)::int
           FROM offers o
-          WHERE o.rest_id = r.rest_id
+          WHERE o.rest_id = rr.rest_id
             AND o.is_active = true
             AND o.starts_at <= $5
             AND o.expires_at > $5
         ) AS active_offers_count,
-        a.matched_name,
-        a.matched_desc,
-        a.cat_matches,
-        a.prod_matches,
-        a.offer_matches,
-        COUNT(*) OVER()::int AS total_matches
-      FROM aggregated a
-      INNER JOIN restaurant_profiles r
-        ON r.rest_id = a.rest_id
-       AND r.activation_status = 'Active'
-       AND r.is_active = true
-      INNER JOIN users u
-        ON u.user_id = r.user_id
-       AND u.role = 'Restaurant'
-       AND u.is_active = true
-       AND u.email_verified_at IS NOT NULL
-      ${extraFilters.length ? `WHERE ${extraFilters.join(' AND ')}` : ''}
+        rr.matched_name,
+        rr.matched_desc,
+        rr.cat_matches,
+        rr.prod_matches,
+        rr.offer_matches,
+        rr.total_matches
+      FROM ranked_restaurants rr
       ORDER BY
-        (
-          CASE
-            WHEN ${restTitleNorm} = $1 THEN 130
-            WHEN ${restTitleNorm} LIKE $2 ESCAPE '\\' THEN 105
-            WHEN ${restTitleNorm} LIKE $3 ESCAPE '\\' THEN 85
-            WHEN a.matched_name THEN 60 + (word_similarity($1, ${restTitleNorm}) * 25)
-            ELSE 0
-          END
-          + CASE WHEN a.matched_desc THEN 30 ELSE 0 END
-          + CASE WHEN a.cat_matches > 0 THEN 40 ELSE 0 END
-          + CASE WHEN a.prod_matches > 0 THEN 35 + LEAST(a.prod_matches, 10) * 3 ELSE 0 END
-          + CASE WHEN a.offer_matches > 0 THEN 28 + LEAST(a.offer_matches, 5) * 2 ELSE 0 END
-          + CASE WHEN ${openExpr} THEN 12 ELSE 0 END
-        ) DESC,
-        is_open DESC,
-        (a.prod_matches + a.offer_matches + a.cat_matches) DESC,
-        r.rest_id ASC
-      LIMIT ${limitParam}
+        rr.rank_score DESC,
+        rr.is_open DESC,
+        (rr.prod_matches + rr.offer_matches + rr.cat_matches) DESC,
+        rr.rest_id ASC
     `;
 
     const rows = (await ctx.manager.query(sql, params)) as RawRestaurantRow[];

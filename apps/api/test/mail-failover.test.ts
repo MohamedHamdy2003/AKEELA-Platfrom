@@ -190,6 +190,14 @@ test('FailoverMailProvider handles recipient mailbox-quota 550, same-vendor slot
     }),
     'transient',
   );
+  // 550 5.7.x provider policy/relaying errors mentioning "recipient" must still trigger fallback
+  assert.equal(
+    classifyMailError({
+      responseCode: 550,
+      message: '550 5.7.1 Relaying denied for recipient',
+    }),
+    'transient',
+  );
 
   // 2) Two same-vendor providers ('gmail' and 'gmail') track cooldowns independently by slot
   const gmailA = stubProvider('gmail', async () => {

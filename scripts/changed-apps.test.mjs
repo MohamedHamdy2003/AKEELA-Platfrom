@@ -1,8 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { apiAffected, frontendsAffected } from './changed-apps.mjs';
+import {
+  apiAffected,
+  frontendsAffected,
+  runtimeChanged,
+} from './changed-apps.mjs';
 
-test('frontend-only and documentation changes do not rebuild the API', () => {
+test('frontend-only and non-contract documentation changes do not rebuild the API', () => {
   assert.equal(
     apiAffected([
       'apps/admin/README.md',
@@ -11,7 +15,8 @@ test('frontend-only and documentation changes do not rebuild the API', () => {
       'packages/portal/src/ui.tsx',
       'packages/brand/tokens.css',
       'docs/frontend/AKEELA-Admin-App.md',
-      'AKEELA-Features.md',
+      'AKEELA-DB-Design.md',
+      'AKEELA-Flows.md',
       'bruno/AKEELA/bruno.json',
       'README.md',
     ]),
@@ -19,10 +24,12 @@ test('frontend-only and documentation changes do not rebuild the API', () => {
   );
 });
 
-test('API, deployment, shared lockfile/tooling and unknown changes rebuild it', () => {
+test('API, contract specs, deployment, shared lockfile/tooling and unknown changes trigger API checks', () => {
   for (const file of [
     'apps/api/src/main.ts',
     'apps/api/Dockerfile',
+    'AKEELA-Responses-Requests.md',
+    'AKEELA-Features.md',
     'package-lock.json',
     'package.json',
     '.github/workflows/release.yml',
@@ -50,4 +57,19 @@ test('frontend source/packaging needs image smoke, docs alone does not', () => {
     false,
   );
   assert.equal(frontendsAffected(['packages/portal/src/ui.tsx']), true);
+});
+test('runtimeChanged distinguishes deployable runtime changes from docs-only pushes', () => {
+  assert.equal(
+    runtimeChanged([
+      'docs/STATUS.md',
+      'AKEELA-Features.md',
+      'bruno/AKEELA/bruno.json',
+      'README.md',
+      'AGENTS.md',
+    ]),
+    false,
+  );
+  assert.equal(runtimeChanged(['apps/api/src/main.ts']), true);
+  assert.equal(runtimeChanged(['deploy/routes.caddy']), true);
+  assert.equal(runtimeChanged(['apps/admin/src/app.tsx']), true);
 });
