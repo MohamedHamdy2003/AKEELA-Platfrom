@@ -150,3 +150,114 @@ test('pending profile save locks map selection and an error retains the chosen p
   await expect(page.getByLabel('خط الطول')).toHaveValue(longitude);
   await expect(page.locator('.location-marker')).toBeVisible();
 });
+
+test('profile map supports current location GPS, fullscreen picker modal, Google Maps link and paste', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    let nextId = 1;
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        watchPosition(success: (pos: GeolocationPosition) => void) {
+          const id = nextId++;
+          window.setTimeout(() => {
+            success({
+              coords: {
+                latitude: 30.0444196,
+                longitude: 31.2357116,
+                accuracy: 18,
+                altitude: null,
+                altitudeAccuracy: null,
+                heading: null,
+                speed: null,
+                toJSON() {
+                  return {};
+                },
+              },
+              timestamp: Date.now(),
+              toJSON() {
+                return {};
+              },
+            });
+          }, 30);
+          return id;
+        },
+        clearWatch() {},
+      },
+    });
+  });
+
+  await setup(page);
+  await login(page);
+
+  // Verify Analytics card heading was renamed to "المنيو والعروض"
+  await expect(
+    page.getByRole('heading', { name: 'المنيو والعروض', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'صحة المنيو والعروض', exact: true }),
+  ).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'ملف المطعم', exact: true }).click();
+
+  // 1. Current location button updates coordinates & Google Maps external link
+  await page.getByRole('button', { name: 'موقعي الحالي', exact: true }).click();
+  await expect(page.getByLabel('خط العرض')).toHaveValue('30.0444196');
+  await expect(page.getByLabel('خط الطول')).toHaveValue('31.2357116');
+  await expect(page.locator('.location-feedback')).toContainText(
+    'تم تحديد موقعك الحالي',
+  );
+  const gmapsLink = page.getByRole('link', {
+    name: 'فتح في خرائط جوجل',
+    exact: true,
+  });
+  await expect(gmapsLink).toHaveAttribute(
+    'href',
+    'https://www.google.com/maps/search/?api=1&query=30.0444196,31.2357116',
+  );
+  await expect(gmapsLink).toHaveAttribute('target', '_blank');
+
+  // 2. Paste a Google Maps URL -> extracts exact pin coordinates
+  await page
+    .getByRole('button', { name: 'لصق من خرائط جوجل', exact: true })
+    .click();
+  await page
+    .getByLabel('رابط خرائط جوجل أو الإحداثيات', { exact: true })
+    .fill(
+      'https://www.google.com/maps/place/Test/@30.1,31.2,17z/data=!3m1!4b1!8m2!3d30.5988123!4d32.2755456',
+    );
+  await page.getByRole('button', { name: 'تطبيق الموقع', exact: true }).click();
+  await expect(page.getByLabel('خط العرض')).toHaveValue('30.5988123');
+  await expect(page.getByLabel('خط الطول')).toHaveValue('32.2755456');
+
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-profile-map-tools.png'),
+    animations: 'disabled',
+  });
+
+  // 3. Fullscreen expanded map modal -> pick new point and confirm
+  await page
+    .getByRole('button', { name: 'توسيع الخريطة', exact: true })
+    .click();
+  const modal = page.getByRole('dialog');
+  await expect(modal).toBeVisible();
+  const expandedMap = modal.getByRole('region', {
+    name: 'خريطة اختيار موقع المطعم بالحجم الكامل',
+  });
+  await expect(expandedMap).toBeVisible();
+  await expandedMap.click({ position: { x: 240, y: 200 } });
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-profile-map-expanded.png'),
+    animations: 'disabled',
+  });
+  await modal
+    .getByRole('button', { name: 'تأكيد الموقع', exact: true })
+    .click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByLabel('خط الطول')).not.toHaveValue('32.2755456');
+  expect(errors).toEqual([]);
+});

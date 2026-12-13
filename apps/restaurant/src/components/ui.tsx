@@ -283,7 +283,6 @@ export function Badge({ status }: { status: OrderStatus }) {
     <span
       className={`badge status-${status}`}
       tabIndex={0}
-      title={description}
       data-tooltip={description}
     >
       {status === 'Delivered' ? (

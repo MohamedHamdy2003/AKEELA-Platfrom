@@ -243,12 +243,7 @@ export function Badge({
       ? deliveryStatusDescriptions[status]
       : statusDescriptions[status]) ?? label;
   return (
-    <span
-      className={'badge ' + status}
-      tabIndex={0}
-      title={description}
-      data-tooltip={description}
-    >
+    <span className={'badge ' + status} tabIndex={0} data-tooltip={description}>
       {status === 'Delivered' ? (
         <svg
           width={12}
@@ -1534,6 +1529,7 @@ export function Metrics({
     value: number | null;
     icon?: ReactNode;
     status?: OrderStatus;
+    tooltip?: string;
     active?: boolean;
     onClick?: () => void;
   }>;
@@ -1560,13 +1556,20 @@ export function Metrics({
             className={`metric clickable${item.active ? ' active' : ''}`}
             key={item.label}
             data-status={item.status}
+            data-tooltip={item.tooltip}
             aria-pressed={Boolean(item.active)}
             onClick={item.onClick}
           >
             {content}
           </button>
         ) : (
-          <div className="metric" key={item.label} data-status={item.status}>
+          <div
+            className="metric"
+            key={item.label}
+            data-status={item.status}
+            data-tooltip={item.tooltip}
+            tabIndex={item.tooltip ? 0 : undefined}
+          >
             {content}
           </div>
         );

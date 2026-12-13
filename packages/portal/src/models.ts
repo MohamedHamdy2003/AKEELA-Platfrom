@@ -314,6 +314,20 @@ export const deliveryStatusDescriptions: Record<OrderStatus, string> = {
   Accepted:
     'بانتظار سائق: وافق المطعم على الطلب وهو جاهز لإسناد سائق لبدء التوصيل.',
 };
+export const statusCardTooltips: Record<OrderStatus, string> = {
+  Pending: 'العميل أنشأ الطلب وفي انتظار قبوله من المطعم.',
+  Accepted: 'وافق المطعم على الطلب وجارٍ تحضيره وإسناده للتوصيل.',
+  Picked_Up: 'استلم السائق الطلب من المطعم وهو في طريقه للعميل.',
+  Delivered: 'وصل الطلب إلى العميل بنجاح واكتملت عملية التوصيل.',
+  Rejected: 'اعتذر المطعم عن قبول الطلب لعدم توفر الأصناف أو ضغط العمل.',
+  Cancelled: 'قام العميل بإلغاء الطلب قبل بدء المطعم في تحضيره.',
+  Failed: 'تعذر إكمال الطلب لعائق تشغيلي ويحتاج متابعة الإدارة.',
+};
+export const deliveryStatusCardTooltips: Record<OrderStatus, string> = {
+  ...statusCardTooltips,
+  Accepted: 'وافق المطعم على الطلب وهو جاهز لإسناد سائق لبدء التوصيل.',
+  Failed: 'تعذر إكمال التوصيل لعائق تشغيلي ويحتاج متابعة.',
+};
 export interface OrderSummary {
   order_id: string;
   rest_id: string;
