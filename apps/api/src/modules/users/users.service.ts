@@ -31,7 +31,7 @@ export class UsersService {
   private profileResolver?: ProfileResolver;
   private batchProfileResolver?: BatchProfileResolver;
   private sessionRevoker?: SessionRevoker;
-  private userRevokedHook?: UserRevokedHook;
+  private readonly userRevokedHooks: UserRevokedHook[] = [];
 
   constructor(private readonly dataSource: DataSource) {}
 
@@ -48,7 +48,7 @@ export class UsersService {
   }
 
   registerUserRevokedHook(hook: UserRevokedHook): void {
-    this.userRevokedHook = hook;
+    this.userRevokedHooks.push(hook);
   }
 
   async resolveProfile(
@@ -368,7 +368,7 @@ export class UsersService {
       return (await this.byId(userId, manager))!;
     });
     if (!is_active) {
-      this.userRevokedHook?.(userId);
+      for (const hook of this.userRevokedHooks) hook(userId);
     }
     const profile = await this.resolveProfile(account);
     return this.safeUser(account, profile);

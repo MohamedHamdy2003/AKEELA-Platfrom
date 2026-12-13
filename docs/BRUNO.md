@@ -1,6 +1,6 @@
 # Bruno API Collection
 
-The Git-managed collection lives at `bruno/AKEELA`. It contains 114 implemented requests across 19 folders (`01–16` and `18–20`; section 17 is Socket.IO realtime with no HTTP routes). New implemented features get the same numbered folder names as the API specifications; do not add runnable placeholders for unimplemented endpoints.
+The Git-managed collection lives at `bruno/AKEELA`. It contains 115 implemented requests across 19 folders (`01–16` and `18–20`; section 17 is Socket.IO realtime with no HTTP routes). New implemented features get the same numbered folder names as the API specifications; do not add runnable placeholders for unimplemented endpoints.
 
 ## Open the project collection
 

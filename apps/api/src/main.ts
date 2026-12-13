@@ -19,6 +19,14 @@ async function bootstrap(): Promise<void> {
   configureSwagger(app, config.get('SWAGGER_ENABLED', { infer: true }));
   try {
     await app.listen(config.get('PORT', { infer: true }));
+    const server = app.getHttpServer() as {
+      keepAliveTimeout?: number;
+      headersTimeout?: number;
+    };
+    // Exceed Caddy's 55s upstream keepalive so Caddy closes idle sockets first,
+    // eliminating the 5s Node default FIN race and intermittent 502s.
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
   } catch (error) {
     await app.close();
     throw error;

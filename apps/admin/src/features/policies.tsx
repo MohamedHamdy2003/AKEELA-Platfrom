@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ApiError } from '@akeela/portal/api';
 import type {
   PolicyCategory,
   PolicyDetail,
@@ -142,13 +143,24 @@ function ModalDialog({
 }
 
 export function Policies() {
-  const [policies, setPolicies] = useState<PolicySummary[]>([]);
-  const [listLoading, setListLoading] = useState(true);
+  const initialCachedList = api.readCached<PolicySummary[]>('/admin/policies');
+  const [policies, setPolicies] = useState<PolicySummary[]>(
+    () => initialCachedList?.data ?? [],
+  );
+  const [listLoading, setListLoading] = useState(() => !initialCachedList);
   const [listError, setListError] = useState<unknown>(null);
 
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<PolicyDetail | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => initialCachedList?.data[0]?.policy_id ?? null,
+  );
+  const [detail, setDetail] = useState<PolicyDetail | null>(() => {
+    const firstId = initialCachedList?.data[0]?.policy_id;
+    return firstId
+      ? (api.readCached<PolicyDetail>(`/admin/policies/${firstId}`)?.data ??
+          null)
+      : null;
+  });
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<unknown>(null);
 
@@ -194,6 +206,7 @@ export function Policies() {
   >(null);
 
   const detailReqId = useRef(0);
+  const skipNextLoadIdRef = useRef<string | null>(null);
 
   const loadList = useCallback(async (preferredId?: string | null) => {
     setListLoading(true);
@@ -218,6 +231,8 @@ export function Policies() {
 
   const loadDetail = useCallback(async (policyId: string) => {
     const reqId = ++detailReqId.current;
+    const cached = api.readCached<PolicyDetail>(`/admin/policies/${policyId}`);
+    if (cached) setDetail(cached.data);
     setDetailLoading(true);
     setDetailError(null);
     try {
@@ -245,6 +260,10 @@ export function Policies() {
       setDetail(null);
       return;
     }
+    if (skipNextLoadIdRef.current === selectedId) {
+      skipNextLoadIdRef.current = null;
+      return;
+    }
     void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
 
@@ -252,6 +271,28 @@ export function Policies() {
     if (categoryFilter === 'all') return policies;
     return policies.filter((item) => item.category === categoryFilter);
   }, [policies, categoryFilter]);
+
+  useEffect(() => {
+    if (!filteredPolicies.length) return;
+    if (
+      !selectedId ||
+      !filteredPolicies.some((item) => item.policy_id === selectedId)
+    ) {
+      setSelectedId(filteredPolicies[0]!.policy_id);
+    }
+  }, [filteredPolicies, selectedId]);
+
+  const activeDetail =
+    detail && detail.policy_id === selectedId ? detail : null;
+  const createFieldErrors =
+    createError instanceof ApiError ? createError.fields : {};
+  const editPolicyFieldErrors =
+    editPolicyError instanceof ApiError ? editPolicyError.fields : {};
+  const clauseFieldErrors =
+    clauseError instanceof ApiError ? clauseError.fields : {};
+  const hasFirstClauseDraft = Boolean(
+    createFirstTitle.trim() || createFirstContent.trim(),
+  );
 
   const counts = useMemo(
     () => ({
@@ -339,8 +380,12 @@ export function Policies() {
       });
       setCreateOpen(false);
       setNotice(`تم إنشاء السياسة «${res.data.title}» بنجاح.`);
+      skipNextLoadIdRef.current = res.data.policy_id;
       setDetail(res.data);
       setSelectedId(res.data.policy_id);
+      if (categoryFilter !== 'all' && res.data.category !== categoryFilter) {
+        setCategoryFilter('all');
+      }
       await loadList(res.data.policy_id);
     } catch (error) {
       setCreateError(error);
@@ -350,18 +395,18 @@ export function Policies() {
   };
 
   const openEditPolicyDialog = () => {
-    if (!detail) return;
-    setEditTitle(detail.title);
-    setEditCategory(detail.category);
-    setEditSummary(detail.summary);
-    setEditActive(detail.is_active);
+    if (!activeDetail) return;
+    setEditTitle(activeDetail.title);
+    setEditCategory(activeDetail.category);
+    setEditSummary(activeDetail.summary);
+    setEditActive(activeDetail.is_active);
     setEditPolicyError(null);
     setEditPolicyOpen(true);
   };
 
   const submitEditPolicy = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!detail || busy) return;
+    if (!activeDetail || busy) return;
     setBusy(true);
     setEditPolicyError(null);
     setActionError(null);
@@ -371,11 +416,11 @@ export function Policies() {
         category: editCategory,
         summary: editSummary.trim(),
       };
-      if (!detail.is_system) {
+      if (!activeDetail.is_system) {
         payload.is_active = editActive;
       }
       const res = await api.request<PolicyDetail>(
-        `/admin/policies/${detail.policy_id}`,
+        `/admin/policies/${activeDetail.policy_id}`,
         {
           method: 'PATCH',
           body: payload,
@@ -395,15 +440,15 @@ export function Policies() {
   };
 
   const togglePolicyActive = async () => {
-    if (!detail || detail.is_system || busy) return;
+    if (!activeDetail || activeDetail.is_system || busy) return;
     setBusy(true);
     setActionError(null);
     try {
       const res = await api.request<PolicyDetail>(
-        `/admin/policies/${detail.policy_id}`,
+        `/admin/policies/${activeDetail.policy_id}`,
         {
           method: 'PATCH',
-          body: { is_active: !detail.is_active },
+          body: { is_active: !activeDetail.is_active },
         },
       );
       setDetail(res.data);
@@ -421,7 +466,7 @@ export function Policies() {
   };
 
   const movePolicy = async (policy: PolicySummary, direction: -1 | 1) => {
-    if (busy) return;
+    if (busy || categoryFilter !== 'all') return;
     const targetOrder = policy.display_order + direction;
     if (targetOrder < 1 || targetOrder > policies.length) return;
     setBusy(true);
@@ -462,14 +507,14 @@ export function Policies() {
 
   const submitClause = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!detail || !clauseModal || busy) return;
+    if (!activeDetail || !clauseModal || busy) return;
     setBusy(true);
     setClauseError(null);
     setActionError(null);
     try {
       if (clauseModal.mode === 'create') {
         await api.request<PolicySection>(
-          `/admin/policies/${detail.policy_id}/sections`,
+          `/admin/policies/${activeDetail.policy_id}/sections`,
           {
             method: 'POST',
             body: {
@@ -481,7 +526,7 @@ export function Policies() {
         setNotice('تمت إضافة البند الجديد وتحديث إصدار السياسة.');
       } else {
         await api.request<PolicySection>(
-          `/admin/policies/${detail.policy_id}/sections/${clauseModal.section.section_id}`,
+          `/admin/policies/${activeDetail.policy_id}/sections/${clauseModal.section.section_id}`,
           {
             method: 'PATCH',
             body: {
@@ -494,8 +539,8 @@ export function Policies() {
       }
       setClauseModal(null);
       await Promise.all([
-        loadDetail(detail.policy_id),
-        loadList(detail.policy_id),
+        loadDetail(activeDetail.policy_id),
+        loadList(activeDetail.policy_id),
       ]);
     } catch (error) {
       setClauseError(error);
@@ -505,14 +550,14 @@ export function Policies() {
   };
 
   const moveClause = async (section: PolicySection, direction: -1 | 1) => {
-    if (!detail || busy) return;
+    if (!activeDetail || busy) return;
     const targetOrder = section.display_order + direction;
-    if (targetOrder < 1 || targetOrder > detail.sections.length) return;
+    if (targetOrder < 1 || targetOrder > activeDetail.sections.length) return;
     setBusy(true);
     setActionError(null);
     try {
       await api.request<PolicySection>(
-        `/admin/policies/${detail.policy_id}/sections/${section.section_id}`,
+        `/admin/policies/${activeDetail.policy_id}/sections/${section.section_id}`,
         {
           method: 'PATCH',
           body: { display_order: targetOrder },
@@ -520,8 +565,8 @@ export function Policies() {
       );
       setNotice('تم تحديث ترتيب البنود.');
       await Promise.all([
-        loadDetail(detail.policy_id),
-        loadList(detail.policy_id),
+        loadDetail(activeDetail.policy_id),
+        loadList(activeDetail.policy_id),
       ]);
     } catch (error) {
       setActionError(error);
@@ -733,8 +778,14 @@ export function Policies() {
                         type="button"
                         className="icon-mini-btn"
                         aria-label={`تحريك ${item.title} لأعلى`}
-                        title="تحريك لأعلى"
-                        disabled={busy || globalIndex <= 0}
+                        title={
+                          categoryFilter !== 'all'
+                            ? 'إعادة الترتيب متاحة عند عرض «الكل»'
+                            : 'تحريك لأعلى'
+                        }
+                        disabled={
+                          busy || categoryFilter !== 'all' || globalIndex <= 0
+                        }
                         onClick={() => void movePolicy(item, -1)}
                       >
                         <ArrowUp size={14} aria-hidden="true" />
@@ -743,9 +794,14 @@ export function Policies() {
                         type="button"
                         className="icon-mini-btn"
                         aria-label={`تحريك ${item.title} لأسفل`}
-                        title="تحريك لأسفل"
+                        title={
+                          categoryFilter !== 'all'
+                            ? 'إعادة الترتيب متاحة عند عرض «الكل»'
+                            : 'تحريك لأسفل'
+                        }
                         disabled={
                           busy ||
+                          categoryFilter !== 'all' ||
                           globalIndex === -1 ||
                           globalIndex >= policies.length - 1
                         }
@@ -764,42 +820,50 @@ export function Policies() {
             className="policy-detail-column"
             aria-label="تفاصيل السياسة المحددة"
           >
-            {detailLoading && !detail ? (
+            {detailLoading && !activeDetail ? (
               <Loading />
             ) : detailError ? (
               <Failure
                 error={detailError}
                 retry={() => selectedId && void loadDetail(selectedId)}
               />
-            ) : detail ? (
+            ) : activeDetail ? (
               <>
                 <div className="policy-hero-card">
                   <div className="policy-hero-top">
                     <div className="policy-hero-heading">
                       <div className="policy-nav-badges">
-                        <span className={`policy-pill ${detail.category}`}>
-                          {categoryLabel(detail.category)}
+                        <span
+                          className={`policy-pill ${activeDetail.category}`}
+                        >
+                          {categoryLabel(activeDetail.category)}
                         </span>
                         <span
-                          className={`policy-pill ${detail.is_active ? 'published' : 'draft'}`}
+                          className={`policy-pill ${activeDetail.is_active ? 'published' : 'draft'}`}
                         >
-                          {detail.is_active ? 'منشورة' : 'مسودة مخفية'}
+                          {activeDetail.is_active ? 'منشورة' : 'مسودة مخفية'}
                         </span>
-                        {detail.is_system && (
+                        {activeDetail.is_system && (
                           <span className="policy-pill system">
                             مطلوبة للمتاجر
                           </span>
                         )}
                       </div>
-                      <h2>{detail.title}</h2>
-                      <p className="policy-hero-summary">{detail.summary}</p>
+                      <h2>{activeDetail.title}</h2>
+                      <p className="policy-hero-summary">
+                        {activeDetail.summary}
+                      </p>
                       <div className="policy-hero-meta">
-                        <span className="policy-slug-chip">{detail.slug}</span>
-                        <span>الإصدار {detail.version}</span>
+                        <span className="policy-slug-chip">
+                          {activeDetail.slug}
+                        </span>
+                        <span>الإصدار {activeDetail.version}</span>
                         <span>·</span>
-                        <span>{detail.sections.length} بنود</span>
+                        <span>{activeDetail.sections.length} بنود</span>
                         <span>·</span>
-                        <span>آخر تحديث: {dateTime(detail.updated_at)}</span>
+                        <span>
+                          آخر تحديث: {dateTime(activeDetail.updated_at)}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -814,14 +878,14 @@ export function Policies() {
                       <Edit3 size={15} aria-hidden="true" />
                       تعديل بيانات السياسة
                     </button>
-                    {!detail.is_system && (
+                    {!activeDetail.is_system && (
                       <button
                         type="button"
                         className="policy-action-btn"
                         disabled={busy}
                         onClick={() => void togglePolicyActive()}
                       >
-                        {detail.is_active ? (
+                        {activeDetail.is_active ? (
                           <>
                             <EyeOff size={15} aria-hidden="true" />
                             تحويل لمسودة
@@ -837,9 +901,11 @@ export function Policies() {
                     <button
                       type="button"
                       className="policy-action-btn"
-                      onClick={() => void copyToClipboard(detail.public_url)}
+                      onClick={() =>
+                        void copyToClipboard(activeDetail.public_url)
+                      }
                     >
-                      {copiedUrl === detail.public_url ? (
+                      {copiedUrl === activeDetail.public_url ? (
                         <>
                           <Check size={15} aria-hidden="true" />
                           تم نسخ الرابط
@@ -851,9 +917,9 @@ export function Policies() {
                         </>
                       )}
                     </button>
-                    {detail.is_active && (
+                    {activeDetail.is_active && (
                       <a
-                        href={detail.public_url}
+                        href={activeDetail.public_url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="policy-action-btn"
@@ -862,13 +928,16 @@ export function Policies() {
                         معاينة الصفحة العامة
                       </a>
                     )}
-                    {!detail.is_system && (
+                    {!activeDetail.is_system && (
                       <button
                         type="button"
                         className="policy-action-btn danger"
                         disabled={busy}
                         onClick={() =>
-                          setConfirmDelete({ kind: 'policy', policy: detail })
+                          setConfirmDelete({
+                            kind: 'policy',
+                            policy: activeDetail,
+                          })
                         }
                       >
                         <Trash2 size={15} aria-hidden="true" />
@@ -879,7 +948,7 @@ export function Policies() {
                 </div>
 
                 <div className="policy-clauses-header">
-                  <h3>بنود وقواعد السياسة ({detail.sections.length})</h3>
+                  <h3>بنود وقواعد السياسة ({activeDetail.sections.length})</h3>
                   <button
                     type="button"
                     className="policy-action-btn primary"
@@ -891,7 +960,7 @@ export function Policies() {
                   </button>
                 </div>
 
-                {!detail.sections.length ? (
+                {!activeDetail.sections.length ? (
                   <div className="policy-empty-card">
                     <p>لا توجد بنود داخل هذه السياسة بعد.</p>
                     <button
@@ -905,9 +974,10 @@ export function Policies() {
                   </div>
                 ) : (
                   <div className="policy-clauses-list">
-                    {detail.sections.map((section, idx) => {
+                    {activeDetail.sections.map((section, idx) => {
                       const cannotDeleteLastSystem =
-                        detail.is_system && detail.sections.length <= 1;
+                        activeDetail.is_system &&
+                        activeDetail.sections.length <= 1;
                       return (
                         <article
                           className="clause-card"
@@ -939,7 +1009,8 @@ export function Policies() {
                                 aria-label={`تحريك البند ${section.title} لأسفل`}
                                 title="تحريك لأسفل"
                                 disabled={
-                                  busy || idx === detail.sections.length - 1
+                                  busy ||
+                                  idx === activeDetail.sections.length - 1
                                 }
                                 onClick={() => void moveClause(section, 1)}
                               >
@@ -968,7 +1039,7 @@ export function Policies() {
                                 onClick={() =>
                                   setConfirmDelete({
                                     kind: 'section',
-                                    policyId: detail.policy_id,
+                                    policyId: activeDetail.policy_id,
                                     section,
                                   })
                                 }
@@ -1001,7 +1072,7 @@ export function Policies() {
           onSubmit={(e) => void submitCreatePolicy(e)}
         >
           {createError ? <Failure error={createError} /> : null}
-          <Field label="عنوان السياسة">
+          <Field label="عنوان السياسة" name="title" errors={createFieldErrors}>
             <input
               type="text"
               required
@@ -1013,7 +1084,11 @@ export function Policies() {
             />
           </Field>
           <div className="policy-modal-row">
-            <Field label="المعرّف البرمجي (Slug)">
+            <Field
+              label="المعرّف البرمجي (Slug)"
+              name="slug"
+              errors={createFieldErrors}
+            >
               <input
                 type="text"
                 dir="ltr"
@@ -1056,7 +1131,11 @@ export function Policies() {
             يُستخدم المعرّف (Slug) في رابط الويب العام وفي استدعاء تطبيق الموبايل
             (أحرف إنجليزية صغيرة وأرقام وشرطات فقط).
           </p>
-          <Field label="وصف مختصر للسياسة">
+          <Field
+            label="وصف مختصر للسياسة"
+            name="summary"
+            errors={createFieldErrors}
+          >
             <textarea
               required
               minLength={5}
@@ -1081,17 +1160,29 @@ export function Policies() {
             <p className="policy-modal-divider-title">
               البند الأول (اختياري — يمكنك إضافة المزيد من البنود لاحقًا)
             </p>
-            <Field label="عنوان البند الأول">
+            <Field
+              label="عنوان البند الأول"
+              name="sections.0.title"
+              errors={createFieldErrors}
+            >
               <input
                 type="text"
+                required={hasFirstClauseDraft}
+                minLength={hasFirstClauseDraft ? 2 : undefined}
                 maxLength={200}
                 placeholder="مثال: آلية اكتساب النقاط"
                 value={createFirstTitle}
                 onChange={(e) => setCreateFirstTitle(e.target.value)}
               />
             </Field>
-            <Field label="نص البند الأول">
+            <Field
+              label="نص البند الأول"
+              name="sections.0.content"
+              errors={createFieldErrors}
+            >
               <textarea
+                required={hasFirstClauseDraft}
+                minLength={hasFirstClauseDraft ? 10 : undefined}
                 maxLength={10000}
                 placeholder="اكتب القاعدة بوضوح. استخدم سطرًا جديدًا للفقرات وابدأ السطر بـ (- ) للقوائم النقطية."
                 value={createFirstContent}
@@ -1132,7 +1223,11 @@ export function Policies() {
           onSubmit={(e) => void submitEditPolicy(e)}
         >
           {editPolicyError ? <Failure error={editPolicyError} /> : null}
-          <Field label="عنوان السياسة">
+          <Field
+            label="عنوان السياسة"
+            name="title"
+            errors={editPolicyFieldErrors}
+          >
             <input
               type="text"
               required
@@ -1162,7 +1257,11 @@ export function Policies() {
             ]}
             onChange={(next) => setEditCategory(next as PolicyCategory)}
           />
-          <Field label="الوصف المختصر">
+          <Field
+            label="الوصف المختصر"
+            name="summary"
+            errors={editPolicyFieldErrors}
+          >
             <textarea
               required
               minLength={5}
@@ -1173,7 +1272,7 @@ export function Policies() {
               onChange={(e) => setEditSummary(e.target.value)}
             />
           </Field>
-          {detail && !detail.is_system ? (
+          {activeDetail && !activeDetail.is_system ? (
             <label className="policy-checkbox-row">
               <input
                 type="checkbox"
@@ -1219,7 +1318,7 @@ export function Policies() {
           onSubmit={(e) => void submitClause(e)}
         >
           {clauseError ? <Failure error={clauseError} /> : null}
-          <Field label="عنوان البند">
+          <Field label="عنوان البند" name="title" errors={clauseFieldErrors}>
             <input
               type="text"
               required
@@ -1230,7 +1329,7 @@ export function Policies() {
               onChange={(e) => setClauseTitle(e.target.value)}
             />
           </Field>
-          <Field label="نص البند">
+          <Field label="نص البند" name="content" errors={clauseFieldErrors}>
             <textarea
               required
               minLength={10}

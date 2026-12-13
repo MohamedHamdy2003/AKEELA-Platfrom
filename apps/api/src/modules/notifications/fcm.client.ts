@@ -113,7 +113,11 @@ export class FcmHttpV1Transport {
     let token: string;
     try {
       token = await this.accessToken();
-    } catch {
+    } catch (err) {
+      Logger.warn(
+        `FCM OAuth token acquisition failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+        FcmHttpV1Transport.name,
+      );
       return { ok: false, errorCode: 'OAUTH_ERROR' };
     }
 
@@ -171,7 +175,11 @@ export class FcmHttpV1Transport {
         try {
           token = await this.accessToken();
           response = await postMessage(token);
-        } catch {
+        } catch (err) {
+          Logger.warn(
+            `FCM OAuth retry failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+            FcmHttpV1Transport.name,
+          );
           return { ok: false, errorCode: 'OAUTH_ERROR' };
         }
       }
@@ -203,7 +211,11 @@ export class FcmHttpV1Transport {
             .includes('registration token'));
 
       return { ok: false, unregister, errorCode: fcmCode };
-    } catch {
+    } catch (err) {
+      Logger.warn(
+        `FCM HTTP dispatch failed: ${err instanceof Error ? err.message : 'network error'}`,
+        FcmHttpV1Transport.name,
+      );
       return { ok: false, errorCode: 'NETWORK_ERROR' };
     }
   }

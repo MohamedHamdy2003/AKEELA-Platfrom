@@ -126,7 +126,9 @@ export class CustomersService {
     if (!current)
       throw new ApiError(403, 'FORBIDDEN', 'Customer access required.');
     const previousUrl = current.cus_avatar_url ?? null;
-    await repo.update({ user_id: userId }, { cus_avatar_url: url });
+    if (previousUrl !== url) {
+      await repo.update({ user_id: userId }, { cus_avatar_url: url });
+    }
     return previousUrl;
   }
 

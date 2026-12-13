@@ -37,7 +37,9 @@ export interface RestaurantListFilters {
 export class RestaurantsService {
   private imageCleanupHook?: ImageCleanupHook;
   private readonly feedInvalidators: FeedInvalidatorHook[] = [];
-  private restaurantSuspendedHook?: RestaurantSuspendedHook;
+  private readonly restaurantSuspendedHooks: RestaurantSuspendedHook[] = [];
+  private readonly restaurantActivationHooks: Array<(restId: string) => void> =
+    [];
 
   constructor(
     private readonly dataSource: DataSource,
@@ -53,7 +55,11 @@ export class RestaurantsService {
   }
 
   registerRestaurantSuspendedHook(hook: RestaurantSuspendedHook): void {
-    this.restaurantSuspendedHook = hook;
+    this.restaurantSuspendedHooks.push(hook);
+  }
+
+  registerRestaurantActivationHook(hook: (restId: string) => void): void {
+    this.restaurantActivationHooks.push(hook);
   }
 
   private invalidateFeeds(): void {
@@ -292,8 +298,8 @@ export class RestaurantsService {
     if (search) {
       const normalized = normalizeSearchText(search);
       const pattern = `%${escapeLikePattern(normalized || search.toLowerCase())}%`;
-      qb.leftJoin('users', 'u', 'u.user_id = r.user_id').andWhere(
-        "(normalize_search_text(r.rest_title) LIKE :pattern ESCAPE '\\' OR normalize_search_text(u.full_name) LIKE :pattern ESCAPE '\\')",
+      qb.andWhere(
+        `(normalize_search_text(r.rest_title) LIKE :pattern ESCAPE '\\' OR EXISTS (SELECT 1 FROM users u WHERE u.user_id = r.user_id AND normalize_search_text(u.full_name) LIKE :pattern ESCAPE '\\'))`,
         { pattern },
       );
     }
@@ -339,8 +345,9 @@ export class RestaurantsService {
       return (await this.profileById(restId, manager))!;
     });
     this.invalidateFeeds();
+    for (const fn of this.restaurantActivationHooks) fn(restId);
     if (activation_status === 'Suspended') {
-      this.restaurantSuspendedHook?.(restId);
+      for (const fn of this.restaurantSuspendedHooks) fn(restId);
     }
     return updated;
   }
@@ -357,8 +364,10 @@ export class RestaurantsService {
   }
 
   async getDashboard(userId: string): Promise<RestaurantDashboardResponse> {
-    const user = await this.users.byId(userId);
-    const profile = await this.profile(userId);
+    const [user, profile] = await Promise.all([
+      this.users.byId(userId),
+      this.profile(userId),
+    ]);
     if (!profile) {
       throw new ApiError(404, 'NOT_FOUND', 'Restaurant profile not found.');
     }

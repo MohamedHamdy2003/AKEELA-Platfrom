@@ -143,7 +143,7 @@ export function Drivers() {
           setEdit(undefined);
           setError(null);
         }}
-        details={
+        details={(close) =>
           edit !== undefined ? (
             <div className="driver-sheet-body" key={edit?.driver_id ?? 'new'}>
               {edit && (
@@ -242,14 +242,7 @@ export function Drivers() {
                     <button className="button primary">
                       {busy ? 'جار الحفظ…' : 'حفظ السائق'}
                     </button>
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={() => {
-                        setEdit(undefined);
-                        setError(null);
-                      }}
-                    >
+                    <button type="button" className="button" onClick={close}>
                       إلغاء
                     </button>
                   </div>

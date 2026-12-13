@@ -1,4 +1,8 @@
-encode zstd gzip
+encode {
+	zstd fastest
+	gzip 5
+	minimum_length 512
+}
 header {
 	defer
 	-Server
@@ -22,6 +26,9 @@ handle /api/* {
 	}
 	reverse_proxy api:3000 {
 		transport http {
+			versions 1.1
+			keepalive 55s
+			keepalive_idle_conns_per_host 32
 			dial_timeout 5s
 			response_header_timeout 30s
 		}
@@ -33,6 +40,9 @@ handle /socket.io/* {
 	}
 	reverse_proxy api:3000 {
 		transport http {
+			versions 1.1
+			keepalive 55s
+			keepalive_idle_conns_per_host 32
 			dial_timeout 5s
 		}
 	}
@@ -47,5 +57,12 @@ handle_path /images/* {
 	}
 }
 handle {
-	reverse_proxy {args[0]}:8080
+	reverse_proxy {args[0]}:8080 {
+		transport http {
+			versions 1.1
+			keepalive 55s
+			keepalive_idle_conns_per_host 32
+			dial_timeout 5s
+		}
+	}
 }

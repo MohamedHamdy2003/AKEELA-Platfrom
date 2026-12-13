@@ -7,6 +7,7 @@ import { UsersModule } from '../users/users.module';
 import { UsersService } from '../users/users.service';
 import { CustomersModule } from '../customers/customers.module';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
+import { RestaurantsService } from '../restaurants/restaurants.service';
 import { DeliveryModule } from '../delivery/delivery.module';
 import { CartModule } from '../cart/cart.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -61,6 +62,7 @@ import { AdminUsersAuthController } from './admin-users-auth.controller';
 export class AuthModule implements OnModuleInit {
   constructor(
     private readonly users: UsersService,
+    private readonly restaurants: RestaurantsService,
     private readonly auth: AuthService,
   ) {}
 
@@ -73,6 +75,12 @@ export class AuthModule implements OnModuleInit {
     );
     this.users.registerSessionRevoker((userId, manager) =>
       this.auth.revokeUserSessionsInTransaction(userId, manager),
+    );
+    this.users.registerUserRevokedHook((userId) =>
+      this.auth.invalidateUserCache(userId),
+    );
+    this.restaurants.registerRestaurantActivationHook((restId) =>
+      this.auth.invalidateRestaurantCache(restId),
     );
   }
 }

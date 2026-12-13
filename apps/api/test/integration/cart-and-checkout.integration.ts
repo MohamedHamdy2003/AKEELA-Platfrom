@@ -766,11 +766,56 @@ test('Features 11 and 12: cart and checkout with actual PostgreSQL', async (t) =
           '23503',
       );
       await assert.rejects(
-        db.query('DELETE FROM offers WHERE offer_id=$1', [offerId]),
+        db.query('DELETE FROM restaurant_profiles WHERE rest_id=$1', [restId]),
         (error: unknown) =>
           (error as { driverError?: { code?: string } }).driverError?.code ===
           '23503',
       );
+      // Deleting an offer cleanly removes open cart items and preserves historical order snapshots.
+      const [disposableOffer] = await db.query(
+        "INSERT INTO offers(rest_id,offer_title,initial_price,real_price,starts_at,expires_at) VALUES($1,'Disposable Deal',50,35,now()-interval '1 hour',now()+interval '1 day') RETURNING offer_id",
+        [restId],
+      );
+      await api()
+        .post('/api/v1/customer/cart/items')
+        .set('Authorization', auth())
+        .send({
+          rest_id: restId,
+          offer_id: disposableOffer.offer_id,
+          quantity: 1,
+        })
+        .expect(201);
+      const offerOrder = await api()
+        .post('/api/v1/customer/orders')
+        .set('Authorization', auth())
+        .send({ delivery_address: address })
+        .expect(201);
+      await api()
+        .post('/api/v1/customer/cart/items')
+        .set('Authorization', auth())
+        .send({
+          rest_id: restId,
+          offer_id: disposableOffer.offer_id,
+          quantity: 1,
+        })
+        .expect(201);
+      await api()
+        .delete(`/api/v1/restaurant/offers/${disposableOffer.offer_id}`)
+        .set('Authorization', auth(2))
+        .expect(200);
+      const afterDeleteCart = await api()
+        .get('/api/v1/customer/cart')
+        .set('Authorization', auth())
+        .expect(200);
+      assert.equal(afterDeleteCart.body.data.items.length, 0);
+      const [snapshotRow] = await db.query(
+        'SELECT offer_id, rest_id, item_name, unit_price FROM order_items WHERE order_id=$1',
+        [offerOrder.body.data.order_id],
+      );
+      assert.equal(snapshotRow.offer_id, null);
+      assert.equal(snapshotRow.rest_id, restId);
+      assert.equal(snapshotRow.item_name, 'Disposable Deal');
+      assert.equal(snapshotRow.unit_price, '35.00');
       const count = (await db.query('SELECT count(*) FROM orders'))[0].count;
       await api()
         .delete('/api/v1/customer/cart')
@@ -793,15 +838,16 @@ test('Features 11 and 12: cart and checkout with actual PostgreSQL', async (t) =
       const fkConstraints = (await db.query(
         `SELECT conname, confdeltype, confdelsetcols::int[] AS set_cols
          FROM pg_constraint
-         WHERE conname IN ('fk_products_restaurant', 'fk_order_items_product', 'fk_order_item_addons_product', 'fk_order_item_addons_addon')`,
+         WHERE conname IN ('fk_products_restaurant', 'fk_order_items_product', 'fk_order_items_offer', 'fk_order_item_addons_product', 'fk_order_item_addons_addon')`,
       )) as Array<{
         conname: string;
         confdeltype: string;
         set_cols: number[] | null;
       }>;
-      assert.equal(fkConstraints.length, 4);
+      assert.equal(fkConstraints.length, 5);
       for (const name of [
         'fk_order_items_product',
+        'fk_order_items_offer',
         'fk_order_item_addons_product',
         'fk_order_item_addons_addon',
       ]) {

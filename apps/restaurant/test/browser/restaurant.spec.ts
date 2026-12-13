@@ -300,6 +300,17 @@ test('offers use Cairo dates and decimal strings; orders filter only supported s
     starts_at: '2027-06-30T21:00:00.000Z',
     expires_at: '2027-07-01T20:59:59.000Z',
   });
+  await expect(page.getByRole('row', { name: /غداء الصيف/ })).toBeVisible();
+  await page
+    .getByRole('row', { name: /غداء الصيف/ })
+    .getByRole('button', { name: 'مسح غداء الصيف', exact: true })
+    .click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'مسح العرض نهائياً', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /غداء الصيف/ })).toHaveCount(0);
   await page
     .getByRole('navigation')
     .getByRole('button', { name: 'الطلبات', exact: true })
@@ -1060,5 +1071,176 @@ test('unlinking a product from its edit dialog reopens the dialog with red unlin
     .click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('row', { name: /كفتة مشوية/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('addon product picker uses pagination, branded category checkboxes, and full-bar click selection', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const writes = await setup(page);
+
+  const mockCategories = [
+    {
+      cat_id: '100',
+      cat_title: 'السندويتشات',
+      display_order: 1,
+      is_active: true,
+      product_count: 6,
+    },
+    {
+      cat_id: '101',
+      cat_title: 'المشويات',
+      display_order: 2,
+      is_active: true,
+      product_count: 5,
+    },
+  ];
+  const mockProducts = [
+    ...Array.from({ length: 6 }, (_, i) => ({
+      prod_id: String(300 + i),
+      cat_id: '100',
+      prod_name: `سندويتش رقم ${i + 1}`,
+      prod_description: null,
+      price: `${55 + i * 5}.00`,
+      prod_image_url: null,
+      is_active: true,
+    })),
+    ...Array.from({ length: 5 }, (_, i) => ({
+      prod_id: String(400 + i),
+      cat_id: '101',
+      prod_name: `مشوي رقم ${i + 1}`,
+      prod_description: null,
+      price: `${120 + i * 10}.00`,
+      prod_image_url: null,
+      is_active: true,
+    })),
+  ];
+
+  await page.route(/\/api\/v1\/restaurant\/(categories|products)/, (route) => {
+    const req = route.request();
+    if (req.method() !== 'GET') return route.fallback();
+    const url = new URL(req.url());
+    if (url.pathname.endsWith('/restaurant/categories')) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          success: true,
+          message: 'ok',
+          data: mockCategories,
+          meta: { page: 1, per_page: 100, total: 2, last_page: 1 },
+        },
+      });
+    }
+    if (url.pathname.endsWith('/restaurant/products')) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          success: true,
+          message: 'ok',
+          data: mockProducts,
+          meta: { page: 1, per_page: 100, total: 11, last_page: 1 },
+        },
+      });
+    }
+    return route.fallback();
+  });
+
+  await login(page);
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'الإضافات', exact: true })
+    .click();
+
+  await page.getByRole('button', { name: 'إضافة إضافة', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('اسم الإضافة').fill('صوص باربكيو');
+  await dialog.getByLabel('السعر بالجنيه المصري').fill('15.00');
+  await dialog
+    .getByRole('group', { name: 'نطاق ظهور الإضافة' })
+    .getByRole('button', { name: /منتجات محددة/ })
+    .click();
+
+  // Verify pagination shows 8 rows on page 1 of 2 and no old "تحديد التصنيف" button
+  await expect(dialog.locator('.addon-prod-group-row')).toHaveCount(8);
+  await expect(
+    dialog.getByRole('button', { name: 'تحديد التصنيف' }),
+  ).toHaveCount(0);
+  const pager = dialog.getByRole('navigation', {
+    name: 'ترقيم صفحات المنتجات',
+  });
+  await expect(pager).toContainText('1–8');
+  await expect(pager).toContainText('11');
+  await expect(
+    pager.getByRole('button', { name: 'صفحة المنتجات 1', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+
+  // Clicking on the far-left price inside the product bar toggles its checkbox (full-bar click)
+  const firstRow = dialog
+    .locator('.addon-prod-group-row')
+    .filter({ hasText: 'سندويتش رقم 1' });
+  const rowBox = await firstRow.boundingBox();
+  expect(rowBox).not.toBeNull();
+  await page.mouse.click(rowBox!.x + 14, rowBox!.y + rowBox!.height / 2);
+  await expect(
+    dialog.getByRole('checkbox', { name: 'سندويتش رقم 1', exact: true }),
+  ).toBeChecked();
+  await expect(dialog.locator('.addon-target-count')).toContainText('1 من 11');
+  await expect(
+    dialog.locator('.addon-prod-group-head').filter({ hasText: 'السندويتشات' }),
+  ).toHaveAttribute('data-indeterminate', 'true');
+
+  // Clicking the category header bar checks all 5 products in "المشويات" across both pages
+  await dialog
+    .locator('.addon-prod-group-head')
+    .filter({ hasText: 'المشويات' })
+    .click();
+  await expect(
+    dialog.getByRole('checkbox', { name: 'تحديد تصنيف المشويات', exact: true }),
+  ).toBeChecked();
+  await expect(dialog.locator('.addon-target-count')).toContainText('6 من 11');
+
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(tmpdir(), 'akeela-addon-product-picker-p1.png'),
+  });
+
+  // Navigate to Page 2 -> shows remaining 3 products of "المشويات", all already checked
+  await pager
+    .getByRole('button', { name: 'صفحة المنتجات 2', exact: true })
+    .click();
+  await expect(dialog.locator('.addon-prod-group-row')).toHaveCount(3);
+  await expect(pager).toContainText('9–11');
+  await expect(
+    dialog.getByRole('checkbox', { name: 'مشوي رقم 5', exact: true }),
+  ).toBeChecked();
+
+  // Clicking the product bar on Page 2 unchecks it -> total becomes 5 and category turns indeterminate
+  await dialog
+    .locator('.addon-prod-group-row')
+    .filter({ hasText: 'مشوي رقم 5' })
+    .click();
+  await expect(
+    dialog.getByRole('checkbox', { name: 'مشوي رقم 5', exact: true }),
+  ).not.toBeChecked();
+  await expect(dialog.locator('.addon-target-count')).toContainText('5 من 11');
+
+  // Searching resets to Page 1 and filters cleanly
+  await dialog.getByLabel('بحث في منتجات الإضافة').fill('مشوي رقم 5');
+  await expect(dialog.locator('.addon-prod-group-row')).toHaveCount(1);
+  await expect(pager).toContainText('1–1');
+
+  await dialog
+    .getByRole('button', { name: 'حفظ الإضافة', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  const createAddonWrite = writes.find((w) => w.path === '/restaurant/addons');
+  expect(createAddonWrite).toBeDefined();
+  expect(
+    ((createAddonWrite!.body as { product_ids?: string[] }).product_ids ?? [])
+      .length,
+  ).toBe(5);
   expect(errors).toEqual([]);
 });

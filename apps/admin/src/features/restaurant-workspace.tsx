@@ -164,8 +164,11 @@ export function RestaurantWorkspace({
     cachedAnalytics && cachedAnalytics.key === analyticsPath
       ? cachedAnalytics.data
       : null;
-  const data = analytics.result?.data ?? matchingCache;
-  const canExport = Boolean(data) && !analytics.error;
+  const data =
+    analytics.result?.data ??
+    (analytics.error ? matchingCache : (cachedAnalytics?.data ?? null));
+  const canExport =
+    Boolean(analytics.result?.data ?? matchingCache) && !analytics.error;
 
   const periodLabel = appliedCustom
     ? `من ${appliedCustom.date_from} إلى ${appliedCustom.date_to}`

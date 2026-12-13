@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 @Entity('restaurant_profiles')
 @Index('ix_restaurant_activation_created', ['activation_status', 'created_at'])
+@Index('ix_restaurant_profiles_created', ['created_at', 'rest_id'])
 @Index('ix_restaurant_public_active', [
   'activation_status',
   'is_active',

@@ -151,7 +151,7 @@ export class UpdateSupportPhoneDto {
     maxLength: 100,
     example: 'دعم الطلبات والشكاوى',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(trim)
   @IsString({ message: 'Enter the support line label as text.' })
   @Length(2, 100, {
@@ -166,7 +166,7 @@ export class UpdateSupportPhoneDto {
     pattern: '^(\\+[1-9][0-9]{7,14}|[1-9][0-9]{3,5})$',
     example: '+201009876543',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(({ value }: { value: unknown }) => normalizeSupportPhone(value))
   @IsString({ message: 'Enter the phone number as text.' })
   @Matches(SUPPORT_PHONE_PATTERN, {
@@ -181,7 +181,7 @@ export class UpdateSupportPhoneDto {
       'Whether this number accepts WhatsApp messages (requires international + format).',
     example: true,
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsBoolean({ message: 'has_whatsapp must be true or false.' })
   has_whatsapp?: boolean;
 
@@ -208,7 +208,7 @@ export class UpdateSupportPhoneDto {
     description: 'Updated 1-based display order.',
     example: 1,
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsInt({ message: 'display_order must be a whole number.' })
   @Min(1, { message: 'display_order must be at least 1.' })
   @Max(500, { message: 'display_order must be 500 or less.' })
@@ -219,7 +219,7 @@ export class UpdateSupportPhoneDto {
     description: 'Whether this phone number is visible to customers.',
     example: true,
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsBoolean({ message: 'is_active must be true or false.' })
   is_active?: boolean;
 }

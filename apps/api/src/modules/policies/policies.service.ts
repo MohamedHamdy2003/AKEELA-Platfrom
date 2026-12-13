@@ -52,7 +52,10 @@ interface CacheEntry<T> {
   value: T;
 }
 
-const PUBLIC_CACHE_TTL_MS = 30_000;
+const PUBLIC_CACHE_TTL_MS = 60_000;
+const NEGATIVE_CACHE_TTL_MS = 5_000;
+const MAX_DETAIL_CACHE_ENTRIES = 100;
+const POLICIES_ORDER_ADVISORY_LOCK = 71042001;
 
 @Injectable()
 export class PoliciesService {
@@ -74,6 +77,28 @@ export class PoliciesService {
   invalidatePublicCache(): void {
     this.listCache.clear();
     this.detailCache.clear();
+  }
+
+  private setBoundedDetailCache(
+    key: string,
+    value: PolicyDetailView | null,
+    ttlMs: number,
+  ): void {
+    const now = Date.now();
+    this.detailCache.delete(key);
+    if (this.detailCache.size >= MAX_DETAIL_CACHE_ENTRIES) {
+      for (const [k, entry] of this.detailCache) {
+        if (entry.expiresAt <= now) {
+          this.detailCache.delete(k);
+        }
+      }
+      while (this.detailCache.size >= MAX_DETAIL_CACHE_ENTRIES) {
+        const oldestKey = this.detailCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.detailCache.delete(oldestKey);
+      }
+    }
+    this.detailCache.set(key, { expiresAt: now + ttlMs, value });
   }
 
   private publicUrl(slug: string): string {
@@ -129,11 +154,8 @@ export class PoliciesService {
     if (actor.role !== 'Admin') {
       throw new ApiError(403, 'FORBIDDEN', 'Admin access required.');
     }
-    const account = await this.users.byId(
-      actor.userId,
-      manager,
-      lock ? 'share' : false,
-    );
+    if (!lock) return;
+    const account = await this.users.byId(actor.userId, manager, 'share');
     if (
       !account ||
       account.role !== 'Admin' ||
@@ -317,10 +339,7 @@ export class PoliciesService {
       where: { slug: normalized, is_active: true },
     });
     if (!policy) {
-      this.detailCache.set(normalized, {
-        expiresAt: now + PUBLIC_CACHE_TTL_MS,
-        value: null,
-      });
+      this.setBoundedDetailCache(normalized, null, NEGATIVE_CACHE_TTL_MS);
       return null;
     }
 
@@ -335,10 +354,7 @@ export class PoliciesService {
       serializedSections,
     ) as PolicyDetailView;
 
-    this.detailCache.set(normalized, {
-      expiresAt: now + PUBLIC_CACHE_TTL_MS,
-      value: detail,
-    });
+    this.setBoundedDetailCache(normalized, detail, PUBLIC_CACHE_TTL_MS);
     return detail;
   }
 
@@ -488,6 +504,11 @@ export class PoliciesService {
 
     const updated = await this.db.transaction(async (manager) => {
       await this.assertActiveAdmin(actor, manager);
+      if (input.display_order !== undefined) {
+        await manager.query('SELECT pg_advisory_xact_lock($1)', [
+          POLICIES_ORDER_ADVISORY_LOCK,
+        ]);
+      }
       const policyRepo = manager.getRepository(Policy);
       const sectionRepo = manager.getRepository(PolicySection);
 
@@ -566,6 +587,9 @@ export class PoliciesService {
   ): Promise<{ policy_id: string; deleted: boolean }> {
     const result = await this.db.transaction(async (manager) => {
       await this.assertActiveAdmin(actor, manager);
+      await manager.query('SELECT pg_advisory_xact_lock($1)', [
+        POLICIES_ORDER_ADVISORY_LOCK,
+      ]);
       const policyRepo = manager.getRepository(Policy);
 
       const policy = await policyRepo
@@ -740,6 +764,9 @@ export class PoliciesService {
   ): Promise<{ section_id: string; policy_id: string; deleted: boolean }> {
     const result = await this.db.transaction(async (manager) => {
       await this.assertActiveAdmin(actor, manager);
+      await manager.query('SELECT pg_advisory_xact_lock($1)', [
+        POLICIES_ORDER_ADVISORY_LOCK,
+      ]);
       const policyRepo = manager.getRepository(Policy);
       const sectionRepo = manager.getRepository(PolicySection);
 

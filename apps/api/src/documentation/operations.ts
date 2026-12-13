@@ -541,6 +541,15 @@ export const operations: OperationDoc[] = [
     },
   },
   {
+    method: 'delete',
+    path: '/api/v1/restaurant/offers/{offer_id}',
+    tag: '08. Offers',
+    summary:
+      'Permanently delete an owned offer while preserving historical order snapshots.',
+    status: 200,
+    model: 'Message',
+  },
+  {
     method: 'get',
     path: '/api/v1/restaurants',
     tag: '09. Public Restaurant Menu',

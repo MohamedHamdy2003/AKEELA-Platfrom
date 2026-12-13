@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./fonts.css": "./fonts.css",
     "./tokens.css": "./tokens.css",
     "./sidebar.css": "./sidebar.css",
     "./logo.png": "./assets/logo.png",

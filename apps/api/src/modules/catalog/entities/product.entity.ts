@@ -18,6 +18,7 @@ import {
   'created_at',
   'prod_id',
 ])
+@Index('ix_products_rest_created', ['rest_id', 'created_at', 'prod_id'])
 @ForeignKey('restaurant_profiles', ['rest_id'], ['rest_id'], {
   name: 'fk_products_restaurant',
   onDelete: 'RESTRICT',

@@ -86,7 +86,7 @@ test('OpenAPI describes every real REST route with validated schemas, inputs, au
           .map((method) => `${method} ${path}`),
       )
       .sort();
-    assert.equal(found.length, 114);
+    assert.equal(found.length, 115);
     assert.deepEqual(
       found,
       operations.map((o) => `${o.method} ${o.path}`).sort(),
@@ -423,7 +423,7 @@ test('four role references include only role routes, usable feature tags and rea
     const union = new Set<string>();
     const expectedCounts = {
       customer: 47,
-      restaurant: 48,
+      restaurant: 49,
       admin: 43,
       'delivery-company': 30,
     };
@@ -562,7 +562,7 @@ test('four role references include only role routes, usable feature tags and rea
           ['Product Addons'],
         );
     }
-    assert.equal(union.size, 114);
+    assert.equal(union.size, 115);
     assert.equal(
       JSON.stringify(source),
       original,

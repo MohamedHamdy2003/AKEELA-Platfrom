@@ -26,7 +26,7 @@ export function DetailWorkspace({
   onClose: () => void;
   disableClose?: boolean;
   children: ReactNode;
-  details: ReactNode;
+  details: ReactNode | ((close: () => void) => ReactNode);
   eyebrow?: string;
 }) {
   const titleId = useId();
@@ -143,7 +143,9 @@ export function DetailWorkspace({
                 <X size={18} aria-hidden="true" />
               </button>
             </header>
-            <div className="admin-detail-content">{details}</div>
+            <div className="admin-detail-content">
+              {typeof details === 'function' ? details(close) : details}
+            </div>
           </aside>
         )}
       </div>

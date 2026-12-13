@@ -60,10 +60,12 @@ function useAllActiveDrivers(enabled: boolean) {
 export function DeliveryActions({
   order,
   driver: assignedDriverProp,
+  activeDrivers: preloadedActiveDrivers,
   refresh,
 }: {
   order: Order;
   driver?: Driver;
+  activeDrivers?: Driver[];
   refresh: () => void;
 }) {
   const [driver, setDriver] = useState(order.driver_id ?? ''),
@@ -96,8 +98,10 @@ export function DeliveryActions({
   const showDriverForm =
     order.status === 'Accepted' ||
     (order.status === 'Picked_Up' && changingDriver);
-  const drivers = useAllActiveDrivers(showDriverForm);
-  const activeDrivers = drivers.data ?? [];
+  const drivers = useAllActiveDrivers(
+    showDriverForm && preloadedActiveDrivers === undefined,
+  );
+  const activeDrivers = preloadedActiveDrivers ?? drivers.data ?? [];
 
   const resolvedDriver =
     assignedDriverProp ??
@@ -145,9 +149,11 @@ export function DeliveryActions({
     }
   };
   const driverForm =
-    drivers.loading && !drivers.data ? (
+    preloadedActiveDrivers === undefined && drivers.loading && !drivers.data ? (
       <Loading />
-    ) : drivers.error && !drivers.data ? (
+    ) : preloadedActiveDrivers === undefined &&
+      drivers.error &&
+      !drivers.data ? (
       <Failure error={drivers.error} retry={drivers.reload} />
     ) : (
       <form onSubmit={(event) => void assign(event)}>

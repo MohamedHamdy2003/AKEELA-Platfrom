@@ -177,6 +177,7 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 | GET | `/restaurant/offers` | List owned offers, including inactive and expired ones. |
 | POST | `/restaurant/offers` | Create an offer. |
 | PATCH | `/restaurant/offers/{offer_id}` | Update offer details, prices, dates, or activity. |
+| DELETE | `/restaurant/offers/{offer_id}` | Permanently delete an owned offer while preserving historical order snapshots. |
 
 ## 09. Public Restaurant Menu
 

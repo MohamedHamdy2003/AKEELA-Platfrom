@@ -25,6 +25,16 @@ const cairoDateFormatter = new Intl.DateTimeFormat('en-CA', {
 export function cairoDateString(date: Date = new Date()): string {
   return cairoDateFormatter.format(date);
 }
+export function cairoDayStartUtc(isoDate: string): Date {
+  const naive = Date.parse(`${isoDate}T00:00:00Z`);
+  // Test summer (+03:00) then winter (+02:00); on spring-forward midnight gaps
+  // (00:00 -> 01:00+03:00), naive - 120m equals the exact start of that Cairo day.
+  const summer = new Date(naive - 180 * 60_000);
+  if (cairoTimestamp(summer).startsWith(`${isoDate}T00:00:00`)) {
+    return summer;
+  }
+  return new Date(naive - 120 * 60_000);
+}
 export function msUntilNextCairoMidnight(now: Date = new Date()): number {
   const today = cairoDateString(now);
   const [y, m, d] = today.split('-').map(Number);

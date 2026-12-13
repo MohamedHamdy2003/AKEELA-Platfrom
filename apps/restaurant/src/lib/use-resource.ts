@@ -8,12 +8,15 @@ export function useResource<T>(path: string | null) {
     result: Envelope<T> | null;
     error: unknown;
     loading: boolean;
-  }>(() => ({
-    path,
-    result: null,
-    error: null,
-    loading: Boolean(path),
-  }));
+  }>(() => {
+    const cached = path ? api.readCached<T>(path) : null;
+    return {
+      path,
+      result: cached,
+      error: null,
+      loading: Boolean(path && !cached),
+    };
+  });
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   useEffect(() => {
@@ -42,11 +45,12 @@ export function useResource<T>(path: string | null) {
       return;
     }
     const controller = new AbortController();
+    const cached = api.readCached<T>(path);
     setState((current) => ({
       path,
-      result: current.path === path ? current.result : null,
+      result: cached ?? (current.path === path ? current.result : null),
       error: null,
-      loading: true,
+      loading: !cached,
     }));
     api
       .request<T>(path, { signal: controller.signal })
@@ -67,11 +71,13 @@ export function useResource<T>(path: string | null) {
       });
     return () => controller.abort();
   }, [path, revision]);
+  const cachedNow = path ? api.readCached<T>(path) : null;
   const matches = state.path === path;
+  const resolvedResult = matches ? state.result : cachedNow;
   return {
-    result: matches ? state.result : null,
+    result: resolvedResult,
     error: matches ? state.error : null,
-    loading: matches ? state.loading : Boolean(path),
+    loading: matches ? state.loading : Boolean(path && !cachedNow),
     reload,
   };
 }

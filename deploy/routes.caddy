@@ -1,4 +1,8 @@
-encode zstd gzip
+encode {
+	zstd fastest
+	gzip 5
+	minimum_length 512
+}
 header {
 	defer
 	-Server
@@ -31,6 +35,9 @@ handle /socket.io/* {
 	}
 	reverse_proxy api:3000 {
 		transport http {
+			versions 1.1
+			keepalive 55s
+			keepalive_idle_conns_per_host 32
 			dial_timeout 5s
 		}
 	}
@@ -41,6 +48,9 @@ handle {
 	}
 	reverse_proxy api:3000 {
 		transport http {
+			versions 1.1
+			keepalive 55s
+			keepalive_idle_conns_per_host 32
 			dial_timeout 5s
 			response_header_timeout 30s
 		}

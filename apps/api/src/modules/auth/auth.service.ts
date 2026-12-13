@@ -39,12 +39,19 @@ export type CustomerOrderSummaryResolver = (
 export type SessionRevokedHook = (sessionId: string) => void;
 export type UserRevokedHook = (userId: string) => void;
 
+const ACCESS_CACHE_TTL_MS = 8_000;
+const ACCESS_CACHE_MAX_ENTRIES = 2_000;
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private customerOrderSummaryResolver?: CustomerOrderSummaryResolver;
   private sessionRevokedHook?: SessionRevokedHook;
   private userRevokedHook?: UserRevokedHook;
+  private readonly accessCache = new Map<
+    string,
+    { cachedUntil: number; sessionExpiresAt: number; actor: AuthActor }
+  >();
 
   constructor(
     private readonly db: DataSource,
@@ -71,6 +78,26 @@ export class AuthService {
 
   registerUserRevokedHook(hook: UserRevokedHook): void {
     this.userRevokedHook = hook;
+  }
+
+  invalidateSessionCache(sessionId: string): void {
+    this.accessCache.delete(sessionId);
+  }
+
+  invalidateUserCache(userId: string): void {
+    for (const [sid, entry] of this.accessCache) {
+      if (entry.actor.userId === userId) {
+        this.accessCache.delete(sid);
+      }
+    }
+  }
+
+  invalidateRestaurantCache(restId: string): void {
+    for (const [sid, entry] of this.accessCache) {
+      if (entry.actor.restId === restId) {
+        this.accessCache.delete(sid);
+      }
+    }
   }
 
   async revokeUserSessionsInTransaction(
@@ -402,8 +429,8 @@ export class AuthService {
       const account = await this.users.byId(
         candidate.user_id,
         manager,
-        true,
-        true,
+        'share',
+        false,
       );
       if (!account) this.unauthorized();
       const repo = manager.getRepository(AuthSession);
@@ -415,8 +442,12 @@ export class AuthService {
         this.unauthorized();
       this.checkAccount(account);
       const refresh = this.crypto.newRefresh();
-      session.refresh_token_hash = this.crypto.tokenHash(refresh);
-      await repo.save(session);
+      const nextHash = this.crypto.tokenHash(refresh);
+      await repo.update(
+        { session_id: session.session_id },
+        { refresh_token_hash: nextHash },
+      );
+      session.refresh_token_hash = nextHash;
       return this.tokens(account.user_id, session, refresh);
     });
   }
@@ -450,15 +481,44 @@ export class AuthService {
       )
     )
       this.unauthorized();
+    const useCache = process.env.NODE_ENV !== 'test';
+    const now = Date.now();
+    if (useCache) {
+      const cached = this.accessCache.get(payload.sid);
+      if (
+        cached &&
+        cached.cachedUntil > now &&
+        cached.sessionExpiresAt > now &&
+        cached.actor.userId === payload.sub
+      ) {
+        return {
+          actor: cached.actor,
+          expiresAt: payload.exp * 1000,
+        };
+      }
+      if (cached) this.accessCache.delete(payload.sid);
+    }
+
     const [row] = (await this.db.query(
       `SELECT
         s.session_id::text AS session_id,
+        s.expires_at AS session_expires_at,
         u.user_id::text AS user_id,
         u.role AS role,
         u.is_active AS is_active,
-        u.email_verified_at AS email_verified_at
+        u.email_verified_at AS email_verified_at,
+        r.rest_id::text AS rest_id,
+        r.activation_status AS rest_activation_status,
+        dc.company_id::text AS company_id,
+        dc.is_active AS company_is_active
       FROM auth_sessions s
-      INNER JOIN users u ON u.user_id = s.user_id
+      INNER JOIN users u
+        ON u.user_id = s.user_id
+       AND u.deleted_at IS NULL
+      LEFT JOIN restaurant_profiles r
+        ON u.role = 'Restaurant' AND r.user_id = u.user_id
+      LEFT JOIN delivery_company_profiles dc
+        ON u.role = 'Delivery_Company' AND dc.user_id = u.user_id
       WHERE s.session_id = $1
         AND s.user_id = $2
         AND s.revoked_at IS NULL
@@ -467,19 +527,52 @@ export class AuthService {
       [payload.sid, payload.sub],
     )) as Array<{
       session_id: string;
+      session_expires_at: Date;
       user_id: string;
       role: AuthActor['role'];
       is_active: boolean;
       email_verified_at: Date | null;
+      rest_id: string | null;
+      rest_activation_status: 'Pending' | 'Active' | 'Suspended' | null;
+      company_id: string | null;
+      company_is_active: boolean | null;
     }>;
     if (!row) this.unauthorized();
     this.checkAccount(row);
+    const actor: AuthActor = {
+      userId: row.user_id,
+      sessionId: row.session_id,
+      role: row.role,
+      ...(row.rest_id ? { restId: row.rest_id } : {}),
+      ...(row.rest_activation_status
+        ? { restActivationStatus: row.rest_activation_status }
+        : {}),
+      ...(row.company_id ? { companyId: row.company_id } : {}),
+      ...(row.company_is_active !== null && row.company_is_active !== undefined
+        ? { companyIsActive: Boolean(row.company_is_active) }
+        : {}),
+    };
+    if (useCache) {
+      if (this.accessCache.size >= ACCESS_CACHE_MAX_ENTRIES) {
+        for (const [k, v] of this.accessCache) {
+          if (v.cachedUntil <= now || v.sessionExpiresAt <= now) {
+            this.accessCache.delete(k);
+          }
+        }
+        while (this.accessCache.size >= ACCESS_CACHE_MAX_ENTRIES) {
+          const oldest = this.accessCache.keys().next().value;
+          if (oldest === undefined) break;
+          this.accessCache.delete(oldest);
+        }
+      }
+      this.accessCache.set(row.session_id, {
+        cachedUntil: now + ACCESS_CACHE_TTL_MS,
+        sessionExpiresAt: new Date(row.session_expires_at).getTime(),
+        actor,
+      });
+    }
     return {
-      actor: {
-        userId: row.user_id,
-        sessionId: row.session_id,
-        role: row.role,
-      },
+      actor,
       expiresAt: payload.exp * 1000,
     };
   }
@@ -494,10 +587,11 @@ export class AuthService {
         { user_id: userId, revoked_at: IsNull() },
         { revoked_at: new Date() },
       );
+    this.invalidateUserCache(userId);
   }
   async logout(actor: AuthActor): Promise<void> {
     await this.db.transaction(async (manager) => {
-      await this.users.byId(actor.userId, manager, true);
+      await this.users.byId(actor.userId, manager, 'share');
       await manager
         .getRepository(AuthSession)
         .update(
@@ -505,6 +599,7 @@ export class AuthService {
           { revoked_at: new Date() },
         );
     });
+    this.invalidateSessionCache(actor.sessionId);
     this.sessionRevokedHook?.(actor.sessionId);
   }
   async resetPassword(input: ResetPasswordDto): Promise<void> {

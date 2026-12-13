@@ -31,27 +31,14 @@ export class AdminAnalyticsService {
     private readonly delivery: DeliveryService,
   ) {}
 
-  private async assertActiveAdmin(actor: AuthActor): Promise<void> {
+  private assertActiveAdmin(actor: AuthActor): void {
     if (actor.role !== 'Admin') {
       throw new ApiError(403, 'FORBIDDEN', 'Admin access required.');
-    }
-    const account = await this.users.byId(actor.userId);
-    if (
-      !account ||
-      account.role !== 'Admin' ||
-      !account.is_active ||
-      !account.email_verified_at
-    ) {
-      throw new ApiError(
-        403,
-        'FORBIDDEN',
-        'An active verified account is required.',
-      );
     }
   }
 
   async overview(actor: AuthActor, range: AnalyticsRange = '30d') {
-    await this.assertActiveAdmin(actor);
+    this.assertActiveAdmin(actor);
     const dayKey = range === 'all' ? 'all' : cairoDateIso();
     return this.cache.getOrLoad(`admin:${range}:${dayKey}`, () =>
       this.computeOverview(range),

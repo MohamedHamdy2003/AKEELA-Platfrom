@@ -6,6 +6,10 @@ export interface AuthActor {
   userId: string;
   sessionId: string;
   role: Role;
+  restId?: string;
+  restActivationStatus?: 'Pending' | 'Active' | 'Suspended';
+  companyId?: string;
+  companyIsActive?: boolean;
 }
 export type AuthenticatedRequest = Request & { actor: AuthActor };
 export const CurrentActor = createParamDecorator(

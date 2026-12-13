@@ -386,7 +386,7 @@ test('fresh palette and compact typography retain contrast, visible motion and r
   expect(contrast).toBeGreaterThanOrEqual(4.5);
   await expect(page.locator('tbody tr').nth(1)).toHaveCSS(
     'animation-delay',
-    '0.035s',
+    '0.015s',
   );
   await page.getByRole('button', { name: 'التصنيفات', exact: true }).click();
   const cta = page.getByRole('button', { name: 'إضافة تصنيف', exact: true });

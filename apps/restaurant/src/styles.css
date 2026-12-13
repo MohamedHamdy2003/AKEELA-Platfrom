@@ -2142,13 +2142,13 @@ tbody tr:last-child .badge[data-tooltip]:focus-visible::after {
   animation: content-in var(--motion-view) var(--ease-out) backwards;
 }
 .workspace-body[data-route='home'] > .service-band {
-  animation: content-in var(--motion-view) var(--ease-out) 60ms backwards;
+  animation: content-in var(--motion-view) var(--ease-out) 25ms backwards;
 }
 .workspace-body[data-route='home'] > .section-heading {
-  animation: content-in var(--motion-view) var(--ease-out) 100ms backwards;
+  animation: content-in var(--motion-view) var(--ease-out) 45ms backwards;
 }
 .workspace-body[data-route='home'] > .table-panel {
-  animation: content-in var(--motion-view) var(--ease-out) 140ms backwards;
+  animation: content-in var(--motion-view) var(--ease-out) 65ms backwards;
 }
 .dialog {
   position: fixed;
@@ -2447,23 +2447,23 @@ tbody tr:last-child .badge[data-tooltip]:focus-visible::after {
   color: var(--brand-primary);
 }
 tbody tr {
-  animation: row-in 360ms var(--ease-out) backwards;
+  animation: row-in 180ms var(--ease-out) backwards;
   transition: background-color var(--motion-fast);
 }
 tbody tr:nth-child(2) {
-  animation-delay: 35ms;
+  animation-delay: 15ms;
 }
 tbody tr:nth-child(3) {
-  animation-delay: 70ms;
+  animation-delay: 30ms;
 }
 tbody tr:nth-child(4) {
-  animation-delay: 105ms;
+  animation-delay: 45ms;
 }
 tbody tr:nth-child(5) {
-  animation-delay: 140ms;
+  animation-delay: 60ms;
 }
 tbody tr:nth-child(6) {
-  animation-delay: 175ms;
+  animation-delay: 75ms;
 }
 tbody tr:hover {
   background: #f3fcf7;
@@ -2472,19 +2472,20 @@ tbody tr:hover {
   animation: content-in var(--motion-view) var(--ease-out) backwards;
 }
 .auth-form .auth-header > h1 {
-  animation: content-in var(--motion-view) var(--ease-out) 40ms backwards;
+  animation: content-in var(--motion-view) var(--ease-out) 20ms backwards;
 }
 .auth-form .auth-header > .auth-subtitle {
-  animation: content-in var(--motion-view) var(--ease-out) 70ms backwards;
+  animation: content-in var(--motion-view) var(--ease-out) 30ms backwards;
 }
-.auth-form .form-stack > .field {
-  animation: content-in var(--motion-view) var(--ease-out) 90ms backwards;
+.auth-form .form-stack > .field,
+.auth-form .form-stack > .password-field {
+  animation: content-in var(--motion-view) var(--ease-out) 40ms backwards;
 }
-.auth-form .form-stack > .field:nth-child(2) {
-  animation-delay: 130ms;
+.auth-form .form-stack > :nth-child(2) {
+  animation-delay: 50ms;
 }
 .auth-form .auth-submit {
-  animation: content-in var(--motion-view) var(--ease-out) 160ms backwards;
+  animation: content-in var(--motion-view) var(--ease-out) 60ms backwards;
 }
 .table-skeleton .skeleton-line {
   position: relative;
@@ -2558,16 +2559,16 @@ tbody tr:hover {
     animation: content-in var(--motion-view) var(--ease-out) backwards;
   }
   .sidebar.is-open nav button:nth-child(2) {
-    animation-delay: 25ms;
+    animation-delay: 15ms;
   }
   .sidebar.is-open nav button:nth-child(3) {
-    animation-delay: 50ms;
+    animation-delay: 30ms;
   }
   .sidebar.is-open nav button:nth-child(4) {
-    animation-delay: 75ms;
+    animation-delay: 45ms;
   }
   .sidebar.is-open nav button:nth-child(n + 5) {
-    animation-delay: 100ms;
+    animation-delay: 60ms;
   }
 }
 @media (max-width: 680px) {

@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   Check as CheckIcon,
@@ -16,6 +17,7 @@ import {
   Info,
   Layers,
   Link2,
+  Minus,
   Package,
   Plus,
   Search,
@@ -37,7 +39,6 @@ import type {
   CatalogKind,
   CatalogRecord,
   Category,
-  Envelope,
   Offer,
   Product,
   ProductAddon,
@@ -119,7 +120,8 @@ type ConfirmState =
       reopenEditor?: boolean;
     }
   | { kind: 'delete-product'; product: Product; reopenEditor?: boolean }
-  | { kind: 'delete-addon'; addon: Addon };
+  | { kind: 'delete-addon'; addon: Addon }
+  | { kind: 'delete-offer'; offer: Offer };
 
 function value(record: CatalogRecord, key: string): string {
   return String((record as unknown as Record<string, unknown>)[key] ?? '');
@@ -163,21 +165,50 @@ function AlertBanner({
   );
 }
 
+const ADDON_PRODUCTS_PER_PAGE = 8;
+
+function visiblePageNumbers(
+  current: number,
+  total: number,
+): Array<number | 'ellipsis'> {
+  if (total <= 5) {
+    return Array.from({ length: total }, (_, idx) => idx + 1);
+  }
+  const pages = new Set<number>([1, total]);
+  for (let p = current - 1; p <= current + 1; p++) {
+    if (p >= 2 && p <= total - 1) pages.add(p);
+  }
+  const sorted = [...pages].sort((a, b) => a - b);
+  const out: Array<number | 'ellipsis'> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i]! - sorted[i - 1]! > 1) {
+      out.push('ellipsis');
+    }
+    out.push(sorted[i]!);
+  }
+  return out;
+}
+
 export async function allPages<T>(
   path: string,
   signal?: AbortSignal,
 ): Promise<T[]> {
-  const items: T[] = [];
-  let page = 1;
-  let response: Envelope<T[]>;
-  do {
-    response = await api.request<T[]>(path + query({ page, per_page: 100 }), {
+  const first = await api.request<T[]>(
+    path + query({ page: 1, per_page: 100 }),
+    {
       signal,
-    });
-    items.push(...response.data);
-    page++;
-  } while (response.meta && page <= response.meta.last_page);
-  return items;
+    },
+  );
+  const last = first.meta?.last_page ?? 1;
+  if (last <= 1) return [...first.data];
+  const rest = await Promise.all(
+    Array.from({ length: last - 1 }, (_, i) =>
+      api.request<T[]>(path + query({ page: i + 2, per_page: 100 }), {
+        signal,
+      }),
+    ),
+  );
+  return [first.data, ...rest.map((r) => r.data)].flat();
 }
 
 export function Catalog({ kind }: { kind: CatalogKind }) {
@@ -221,6 +252,8 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
   const [detailsRev, setDetailsRev] = useState(0);
   const [managingCategoryProducts, setManagingCategoryProducts] =
     useState(false);
+  const poolCountsRevRef = useRef(-1);
+  const addonScopeCountsRevRef = useRef(-1);
 
   useEffect(() => {
     if (kind !== 'products') return;
@@ -232,77 +265,6 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
     }, 350);
     return () => window.clearTimeout(timer);
   }, [kind, searchInput, debouncedSearch]);
-
-  useEffect(() => {
-    if (kind !== 'products') {
-      return;
-    }
-    const controller = new AbortController();
-    Promise.all([
-      api.request<CatalogRecord[]>(
-        '/restaurant/products' +
-          query({ page: 1, per_page: 1, unlinked: 'false' }),
-        { signal: controller.signal },
-      ),
-      api.request<CatalogRecord[]>(
-        '/restaurant/products' +
-          query({ page: 1, per_page: 1, unlinked: 'true' }),
-        { signal: controller.signal },
-      ),
-    ])
-      .then(([linkedRes, unlinkedRes]) => {
-        if (controller.signal.aborted) return;
-        const linked = linkedRes.meta?.total ?? linkedRes.data.length;
-        const unlinked = unlinkedRes.meta?.total ?? unlinkedRes.data.length;
-        setPoolCounts({ all: linked + unlinked, linked, unlinked });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setPoolCounts(null);
-      });
-    return () => controller.abort();
-  }, [kind, detailsRev]);
-
-  useEffect(() => {
-    if (kind !== 'addons') {
-      return;
-    }
-    const controller = new AbortController();
-    Promise.all([
-      api.request<Addon[]>(
-        '/restaurant/addons' + query({ page: 1, per_page: 1, scope: 'all' }),
-        { signal: controller.signal },
-      ),
-      api.request<Addon[]>(
-        '/restaurant/addons' +
-          query({ page: 1, per_page: 1, scope: 'categories' }),
-        { signal: controller.signal },
-      ),
-      api.request<Addon[]>(
-        '/restaurant/addons' +
-          query({ page: 1, per_page: 1, scope: 'products' }),
-        { signal: controller.signal },
-      ),
-    ])
-      .then(([allRes, catRes, prodRes]) => {
-        if (controller.signal.aborted) return;
-        const all = allRes.meta?.total ?? allRes.data.length;
-        const categoriesCount = catRes.meta?.total ?? catRes.data.length;
-        const productsCount = prodRes.meta?.total ?? prodRes.data.length;
-        setAddonScopeCounts({
-          all_scopes: all + categoriesCount + productsCount,
-          all,
-          categories: categoriesCount,
-          products: productsCount,
-        });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setAddonScopeCounts(null);
-      });
-    return () => controller.abort();
-  }, [kind, detailsRev]);
-
-  const activePoolCounts = kind === 'products' ? poolCounts : null;
-  const activeAddonScopeCounts = kind === 'addons' ? addonScopeCounts : null;
 
   useEffect(() => {
     if (!feedback) return;
@@ -334,6 +296,158 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
           kind === 'products' && debouncedSearch ? debouncedSearch : undefined,
       }),
   );
+
+  const singlePagePoolCounts = useMemo(() => {
+    if (
+      kind !== 'products' ||
+      pool !== 'all' ||
+      category ||
+      debouncedSearch ||
+      page !== 1 ||
+      resource.result?.meta?.last_page !== 1
+    ) {
+      return null;
+    }
+    const items = resource.result.data as Product[];
+    const linked = items.filter((p) => Boolean(p.cat_id)).length;
+    const unlinked = items.length - linked;
+    return { all: items.length, linked, unlinked };
+  }, [kind, pool, category, debouncedSearch, page, resource.result]);
+
+  const singlePageAddonScopeCounts = useMemo(() => {
+    if (
+      kind !== 'addons' ||
+      addonScopeFilter !== 'all_scopes' ||
+      page !== 1 ||
+      resource.result?.meta?.last_page !== 1
+    ) {
+      return null;
+    }
+    const items = resource.result.data as Addon[];
+    let all = 0;
+    let categoriesCount = 0;
+    let productsCount = 0;
+    for (const item of items) {
+      const scope = item.scope ?? 'products';
+      if (scope === 'all') all++;
+      else if (scope === 'categories') categoriesCount++;
+      else productsCount++;
+    }
+    return {
+      all_scopes: items.length,
+      all,
+      categories: categoriesCount,
+      products: productsCount,
+    };
+  }, [kind, addonScopeFilter, page, resource.result]);
+
+  useEffect(() => {
+    if (singlePagePoolCounts) {
+      setPoolCounts(singlePagePoolCounts);
+      if (!resource.loading) poolCountsRevRef.current = detailsRev;
+    }
+  }, [singlePagePoolCounts, resource.loading, detailsRev]);
+
+  useEffect(() => {
+    if (singlePageAddonScopeCounts) {
+      setAddonScopeCounts(singlePageAddonScopeCounts);
+      if (!resource.loading) addonScopeCountsRevRef.current = detailsRev;
+    }
+  }, [singlePageAddonScopeCounts, resource.loading, detailsRev]);
+
+  const needsPoolCountsFetch =
+    kind === 'products' &&
+    !singlePagePoolCounts &&
+    (pool !== 'all' ||
+      Boolean(category) ||
+      Boolean(debouncedSearch) ||
+      page !== 1 ||
+      (resource.result?.meta?.last_page ?? 0) > 1);
+
+  useEffect(() => {
+    if (!needsPoolCountsFetch || poolCountsRevRef.current === detailsRev) {
+      return;
+    }
+    const controller = new AbortController();
+    Promise.all([
+      api.request<CatalogRecord[]>(
+        '/restaurant/products' +
+          query({ page: 1, per_page: 1, unlinked: 'false' }),
+        { signal: controller.signal },
+      ),
+      api.request<CatalogRecord[]>(
+        '/restaurant/products' +
+          query({ page: 1, per_page: 1, unlinked: 'true' }),
+        { signal: controller.signal },
+      ),
+    ])
+      .then(([linkedRes, unlinkedRes]) => {
+        if (controller.signal.aborted) return;
+        const linked = linkedRes.meta?.total ?? linkedRes.data.length;
+        const unlinked = unlinkedRes.meta?.total ?? unlinkedRes.data.length;
+        poolCountsRevRef.current = detailsRev;
+        setPoolCounts({ all: linked + unlinked, linked, unlinked });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPoolCounts(null);
+      });
+    return () => controller.abort();
+  }, [needsPoolCountsFetch, detailsRev]);
+
+  const needsAddonScopeCountsFetch =
+    kind === 'addons' &&
+    !singlePageAddonScopeCounts &&
+    (addonScopeFilter !== 'all_scopes' ||
+      page !== 1 ||
+      (resource.result?.meta?.last_page ?? 0) > 1);
+
+  useEffect(() => {
+    if (
+      !needsAddonScopeCountsFetch ||
+      addonScopeCountsRevRef.current === detailsRev
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    Promise.all([
+      api.request<Addon[]>(
+        '/restaurant/addons' + query({ page: 1, per_page: 1, scope: 'all' }),
+        { signal: controller.signal },
+      ),
+      api.request<Addon[]>(
+        '/restaurant/addons' +
+          query({ page: 1, per_page: 1, scope: 'categories' }),
+        { signal: controller.signal },
+      ),
+      api.request<Addon[]>(
+        '/restaurant/addons' +
+          query({ page: 1, per_page: 1, scope: 'products' }),
+        { signal: controller.signal },
+      ),
+    ])
+      .then(([allRes, catRes, prodRes]) => {
+        if (controller.signal.aborted) return;
+        const all = allRes.meta?.total ?? allRes.data.length;
+        const categoriesCount = catRes.meta?.total ?? catRes.data.length;
+        const productsCount = prodRes.meta?.total ?? prodRes.data.length;
+        addonScopeCountsRevRef.current = detailsRev;
+        setAddonScopeCounts({
+          all_scopes: all + categoriesCount + productsCount,
+          all,
+          categories: categoriesCount,
+          products: productsCount,
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAddonScopeCounts(null);
+      });
+    return () => controller.abort();
+  }, [needsAddonScopeCountsFetch, detailsRev]);
+
+  const activePoolCounts =
+    kind === 'products' ? (singlePagePoolCounts ?? poolCounts) : null;
+  const activeAddonScopeCounts =
+    kind === 'addons' ? (singlePageAddonScopeCounts ?? addonScopeCounts) : null;
 
   const cfg = config[kind];
 
@@ -450,6 +564,15 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
         refreshAll(
           `تم مسح الإضافة «${confirmState.addon.addon_name}» نهائياً مع الحفاظ على سجل الطلبات السابقة.`,
         );
+      } else if (confirmState.kind === 'delete-offer') {
+        await api.request('/restaurant/offers/' + confirmState.offer.offer_id, {
+          method: 'DELETE',
+        });
+        setConfirmState(null);
+        setEditing(null);
+        refreshAll(
+          `تم مسح العرض «${confirmState.offer.offer_title}» نهائياً مع الحفاظ على سجل الطلبات السابقة.`,
+        );
       }
     } catch (cause) {
       setConfirmError(cause);
@@ -518,6 +641,20 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
           </>
         ),
         confirmLabel: 'مسح المنتج نهائياً',
+        confirmTone: 'danger' as const,
+      };
+    }
+    if (confirmState.kind === 'delete-offer') {
+      return {
+        title: 'تأكيد مسح العرض نهائياً',
+        body: (
+          <>
+            هل أنت متأكد من مسح العرض{' '}
+            <strong>«{confirmState.offer.offer_title}»</strong> نهائياً؟ لا يمكن
+            التراجع عن هذا الإجراء، مع بقاء سجل الطلبات السابقة محفوظاً بالكامل.
+          </>
+        ),
+        confirmLabel: 'مسح العرض نهائياً',
         confirmTone: 'danger' as const,
       };
     }
@@ -889,6 +1026,8 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                     kind === 'products' ? (record as Product) : null;
                   const addonRecord =
                     kind === 'addons' ? (record as Addon) : null;
+                  const offerRecord =
+                    kind === 'offers' ? (record as Offer) : null;
                   const addonScope: AddonScope =
                     addonRecord?.scope ?? 'products';
                   const addonCatIds = addonRecord?.linked_category_ids ?? [];
@@ -1126,6 +1265,22 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                               مسح
                             </button>
                           )}
+                          {offerRecord && (
+                            <button
+                              className="button compact-sm danger-outline"
+                              aria-label={'مسح ' + offerRecord.offer_title}
+                              onClick={() => {
+                                setConfirmError(null);
+                                setConfirmState({
+                                  kind: 'delete-offer',
+                                  offer: offerRecord,
+                                });
+                              }}
+                            >
+                              <Trash2 size={15} />
+                              مسح
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1200,6 +1355,11 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
               setEditing(null);
               setConfirmError(null);
               setConfirmState({ kind: 'delete-addon', addon });
+            }}
+            onRequestDeleteOffer={(offer) => {
+              setEditing(null);
+              setConfirmError(null);
+              setConfirmState({ kind: 'delete-offer', offer });
             }}
           />
         )}
@@ -1786,6 +1946,7 @@ export function CatalogEditor({
   onRequestUnlinkProduct,
   onRequestDeleteProduct,
   onRequestDeleteAddon,
+  onRequestDeleteOffer,
 }: {
   kind: CatalogKind;
   record: CatalogRecord | null;
@@ -1800,6 +1961,7 @@ export function CatalogEditor({
   onRequestUnlinkProduct?: (product: Product) => void;
   onRequestDeleteProduct?: (product: Product) => void;
   onRequestDeleteAddon?: (addon: Addon) => void;
+  onRequestDeleteOffer?: (offer: Offer) => void;
 }) {
   const cfg = config[kind];
   const [values, setValues] = useState<Record<string, string>>(() => {
@@ -1838,6 +2000,7 @@ export function CatalogEditor({
   const [addonProductsError, setAddonProductsError] = useState<unknown>(null);
   const [addonProductsRev, setAddonProductsRev] = useState(0);
   const [addonProductSearch, setAddonProductSearch] = useState('');
+  const [addonProductPage, setAddonProductPage] = useState(1);
   const [active, setActive] = useState(() => {
     if (record) return record.is_active;
     if (kind === 'products') return false;
@@ -1846,15 +2009,16 @@ export function CatalogEditor({
   const [file, setFile] = useState<File | null>(null);
   const initialId = record ? value(record, cfg.id) : '';
   const [savedId, setSavedId] = useState(initialId);
-  const [loadedProduct, setLoadedProduct] = useState<Product | null>(null);
   const didMutate = useRef(false);
   const dangerZoneRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
   const [categories, setCategories] = useState<Category[]>(allCategories);
-  const [loading, setLoading] = useState(
-    kind === 'products' &&
-      (Boolean(initialId) || (!categoriesLoaded && allCategories.length === 0)),
+  const [categoriesLoading, setCategoriesLoading] = useState(
+    (kind === 'products' || kind === 'addons') &&
+      !categoriesLoaded &&
+      allCategories.length === 0,
   );
+  const loading = kind === 'products' && categoriesLoading;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState(initialNotice);
@@ -1868,11 +2032,9 @@ export function CatalogEditor({
   useEffect(() => {
     if (categoriesLoaded || allCategories.length > 0 || kind === 'categories') {
       setCategories(allCategories);
-      if (kind === 'products' && !initialId) {
-        setLoading(false);
-      }
+      setCategoriesLoading(false);
     }
-  }, [kind, initialId, allCategories, categoriesLoaded]);
+  }, [kind, allCategories, categoriesLoaded]);
 
   useEffect(() => {
     if (
@@ -1883,6 +2045,7 @@ export function CatalogEditor({
       return;
     }
     const controller = new AbortController();
+    setCategoriesLoading(true);
     allPages<Category>('/restaurant/categories', controller.signal)
       .then((rows) => {
         if (!controller.signal.aborted) setCategories(rows);
@@ -1891,10 +2054,10 @@ export function CatalogEditor({
         if (!controller.signal.aborted) setError(cause);
       })
       .finally(() => {
-        if (!controller.signal.aborted && !initialId) setLoading(false);
+        if (!controller.signal.aborted) setCategoriesLoading(false);
       });
     return () => controller.abort();
-  }, [kind, initialId, allCategories.length, categoriesLoaded]);
+  }, [kind, allCategories.length, categoriesLoaded]);
 
   useEffect(() => {
     if (kind !== 'addons' || addonScope !== 'products' || addonProductsLoaded) {
@@ -1918,37 +2081,6 @@ export function CatalogEditor({
       });
     return () => controller.abort();
   }, [kind, addonScope, addonProductsLoaded, addonProductsRev]);
-
-  useEffect(() => {
-    if (kind !== 'products' || !initialId) return;
-    const controller = new AbortController();
-    setLoading(true);
-    api
-      .request<Product>('/restaurant/products/' + initialId, {
-        signal: controller.signal,
-      })
-      .then((product) => {
-        if (!controller.signal.aborted) {
-          setLoadedProduct(product.data);
-          setActive(product.data.is_active);
-          setValues(
-            Object.fromEntries(
-              Object.entries(product.data).map(([k, v]) => [
-                k,
-                v === null ? '' : String(v),
-              ]),
-            ),
-          );
-        }
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(cause);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [kind, initialId]);
 
   useEffect(() => {
     if (!scrollToDangerZone || loading) return;
@@ -1977,10 +2109,9 @@ export function CatalogEditor({
   const editingCategory =
     kind === 'categories' && record ? (record as Category) : null;
   const editingProduct =
-    kind === 'products'
-      ? (loadedProduct ?? (record ? (record as Product) : null))
-      : null;
+    kind === 'products' && record ? (record as Product) : null;
   const editingAddon = kind === 'addons' && record ? (record as Addon) : null;
+  const editingOffer = kind === 'offers' && record ? (record as Offer) : null;
   const addonHasTargets =
     kind !== 'addons' ||
     addonScope === 'all' ||
@@ -1988,41 +2119,133 @@ export function CatalogEditor({
     (addonScope === 'products' && selectedProductIds.length > 0);
   const isAddonUnlinked = kind === 'addons' && !addonHasTargets;
 
-  const sortedCategories = [
-    ...(editingCategory &&
-    !categories.some((c) => c.cat_id === editingCategory.cat_id)
-      ? [editingCategory]
-      : []),
-    ...categories,
-  ].sort((a, b) => a.display_order - b.display_order);
+  const sortedCategories = useMemo(
+    () =>
+      [
+        ...(editingCategory &&
+        !categories.some((c) => c.cat_id === editingCategory.cat_id)
+          ? [editingCategory]
+          : []),
+        ...categories,
+      ].sort((a, b) => a.display_order - b.display_order),
+    [categories, editingCategory],
+  );
 
-  const groupedAddonProducts = useMemo(() => {
-    if (kind !== 'addons' || addonScope !== 'products') return [];
+  const addonProductPagination = useMemo(() => {
+    if (kind !== 'addons' || addonScope !== 'products') {
+      return {
+        totalMatching: 0,
+        matchingIds: [] as string[],
+        totalPages: 1,
+        safePage: 1,
+        startIndex: 0,
+        endIndex: 0,
+        groups: [] as Array<{
+          key: string;
+          title: string;
+          products: Product[];
+          allIds: string[];
+        }>,
+      };
+    }
     const term = addonProductSearch.trim().toLowerCase();
     const visible = term
       ? addonProducts.filter((p) => p.prod_name.toLowerCase().includes(term))
       : addonProducts;
-    const groups: Array<{
+
+    const fullGroups: Array<{
       key: string;
       title: string;
       products: Product[];
+      allIds: string[];
     }> = [];
     for (const cat of sortedCategories) {
       const items = visible.filter((p) => p.cat_id === cat.cat_id);
       if (items.length > 0) {
-        groups.push({ key: cat.cat_id, title: cat.cat_title, products: items });
+        fullGroups.push({
+          key: cat.cat_id,
+          title: cat.cat_title,
+          products: items,
+          allIds: items.map((p) => p.prod_id),
+        });
       }
     }
     const uncategorized = visible.filter((p) => !p.cat_id);
     if (uncategorized.length > 0) {
-      groups.push({
+      fullGroups.push({
         key: '__unlinked__',
         title: 'منتجات غير مربوطة بتصنيف',
         products: uncategorized,
+        allIds: uncategorized.map((p) => p.prod_id),
       });
     }
-    return groups;
-  }, [kind, addonScope, addonProductSearch, addonProducts, sortedCategories]);
+
+    const orderedEntries: Array<{
+      groupKey: string;
+      groupTitle: string;
+      allIds: string[];
+      product: Product;
+    }> = [];
+    for (const group of fullGroups) {
+      for (const product of group.products) {
+        orderedEntries.push({
+          groupKey: group.key,
+          groupTitle: group.title,
+          allIds: group.allIds,
+          product,
+        });
+      }
+    }
+
+    const totalMatching = orderedEntries.length;
+    const totalPages = Math.max(
+      1,
+      Math.ceil(totalMatching / ADDON_PRODUCTS_PER_PAGE),
+    );
+    const safePage = Math.min(Math.max(1, addonProductPage), totalPages);
+    const startIndex = (safePage - 1) * ADDON_PRODUCTS_PER_PAGE;
+    const pageSlice = orderedEntries.slice(
+      startIndex,
+      startIndex + ADDON_PRODUCTS_PER_PAGE,
+    );
+
+    const pageGroups: Array<{
+      key: string;
+      title: string;
+      products: Product[];
+      allIds: string[];
+    }> = [];
+    for (const entry of pageSlice) {
+      const last = pageGroups.at(-1);
+      if (last && last.key === entry.groupKey) {
+        last.products.push(entry.product);
+      } else {
+        pageGroups.push({
+          key: entry.groupKey,
+          title: entry.groupTitle,
+          products: [entry.product],
+          allIds: entry.allIds,
+        });
+      }
+    }
+
+    return {
+      totalMatching,
+      matchingIds: orderedEntries.map((entry) => entry.product.prod_id),
+      totalPages,
+      safePage,
+      startIndex,
+      endIndex: startIndex + pageSlice.length,
+      groups: pageGroups,
+    };
+  }, [
+    kind,
+    addonScope,
+    addonProductSearch,
+    addonProductPage,
+    addonProducts,
+    sortedCategories,
+  ]);
 
   const handleAddonScopeChange = (nextScope: AddonScope) => {
     const hadTargets = addonHasTargets;
@@ -2420,7 +2643,9 @@ export function CatalogEditor({
                             </button>
                           )}
                         </div>
-                        {sortedCategories.length === 0 ? (
+                        {categoriesLoading ? (
+                          <Loading />
+                        ) : sortedCategories.length === 0 ? (
                           <small className="muted">
                             لا توجد تصنيفات بعد. أضف تصنيفاً من صفحة «التصنيفات»
                             أو اختر «كل منتجات المطعم».
@@ -2475,31 +2700,56 @@ export function CatalogEditor({
                               {addonProducts.length})
                             </span>
                           </span>
-                          {addonProducts.length > 0 && (
-                            <button
-                              type="button"
-                              className="addon-target-toggle"
-                              onClick={() => {
-                                const allSelected =
-                                  selectedProductIds.length ===
-                                  addonProducts.length;
-                                if (allSelected) {
-                                  setSelectedProductIds([]);
-                                  setActive(false);
-                                } else {
-                                  setSelectedProductIds(
-                                    addonProducts.map((p) => p.prod_id),
-                                  );
-                                  setActive(true);
-                                }
-                              }}
-                            >
-                              {selectedProductIds.length ===
-                              addonProducts.length
-                                ? 'إلغاء تحديد الكل'
-                                : 'تحديد الكل'}
-                            </button>
-                          )}
+                          {addonProducts.length > 0 &&
+                            (() => {
+                              const isSearching = Boolean(
+                                addonProductSearch.trim(),
+                              );
+                              const targetIds = isSearching
+                                ? addonProductPagination.matchingIds
+                                : addonProducts.map((p) => p.prod_id);
+                              if (targetIds.length === 0) return null;
+                              const allTargetedSelected = targetIds.every(
+                                (id) => selectedProductIds.includes(id),
+                              );
+                              return (
+                                <button
+                                  type="button"
+                                  className="addon-target-toggle"
+                                  onClick={() => {
+                                    const next = allTargetedSelected
+                                      ? isSearching
+                                        ? selectedProductIds.filter(
+                                            (id) => !targetIds.includes(id),
+                                          )
+                                        : []
+                                      : [
+                                          ...new Set([
+                                            ...selectedProductIds,
+                                            ...targetIds,
+                                          ]),
+                                        ];
+                                    setSelectedProductIds(next);
+                                    if (
+                                      selectedProductIds.length === 0 &&
+                                      next.length > 0
+                                    ) {
+                                      setActive(true);
+                                    } else if (next.length === 0) {
+                                      setActive(false);
+                                    }
+                                  }}
+                                >
+                                  {allTargetedSelected
+                                    ? isSearching
+                                      ? 'إلغاء المطابق'
+                                      : 'إلغاء تحديد الكل'
+                                    : isSearching
+                                      ? `تحديد المطابق (${targetIds.length})`
+                                      : 'تحديد الكل'}
+                                </button>
+                              );
+                            })()}
                         </div>
                         {addonProductsLoading ? (
                           <Loading />
@@ -2536,85 +2786,262 @@ export function CatalogEditor({
                                 value={addonProductSearch}
                                 placeholder="ابحث باسم المنتج…"
                                 aria-label="بحث في منتجات الإضافة"
-                                onChange={(e) =>
-                                  setAddonProductSearch(e.target.value)
-                                }
+                                onChange={(e) => {
+                                  setAddonProductSearch(e.target.value);
+                                  setAddonProductPage(1);
+                                }}
                               />
                             </div>
-                            {groupedAddonProducts.length === 0 ? (
+                            {addonProductPagination.groups.length === 0 ? (
                               <small className="muted">
                                 لا توجد منتجات مطابقة للبحث.
                               </small>
                             ) : (
-                              <div className="addon-prod-groups">
-                                {groupedAddonProducts.map((group) => {
-                                  const groupIds = group.products.map(
-                                    (p) => p.prod_id,
-                                  );
-                                  const allGroupSelected = groupIds.every(
-                                    (id) => selectedProductIds.includes(id),
-                                  );
-                                  return (
-                                    <div
-                                      key={group.key}
-                                      className="addon-prod-group"
-                                    >
-                                      <div className="addon-prod-group-head">
-                                        <span>{group.title}</span>
-                                        <button
-                                          type="button"
-                                          className="addon-target-toggle"
-                                          onClick={() => {
-                                            const next = allGroupSelected
-                                              ? selectedProductIds.filter(
-                                                  (id) =>
-                                                    !groupIds.includes(id),
-                                                )
-                                              : [
-                                                  ...new Set([
-                                                    ...selectedProductIds,
-                                                    ...groupIds,
-                                                  ]),
-                                                ];
-                                            setSelectedProductIds(next);
-                                            if (
-                                              selectedProductIds.length === 0 &&
-                                              next.length > 0
-                                            ) {
-                                              setActive(true);
-                                            } else if (next.length === 0) {
-                                              setActive(false);
-                                            }
-                                          }}
+                              <>
+                                <div className="addon-prod-groups">
+                                  {addonProductPagination.groups.map(
+                                    (group) => {
+                                      const groupIds = group.allIds;
+                                      const selectedInGroup = groupIds.filter(
+                                        (id) => selectedProductIds.includes(id),
+                                      ).length;
+                                      const allGroupSelected =
+                                        groupIds.length > 0 &&
+                                        selectedInGroup === groupIds.length;
+                                      const someGroupSelected =
+                                        selectedInGroup > 0 &&
+                                        !allGroupSelected;
+                                      return (
+                                        <div
+                                          key={group.key}
+                                          className="addon-prod-group"
                                         >
-                                          {allGroupSelected
-                                            ? 'إلغاء التصنيف'
-                                            : 'تحديد التصنيف'}
-                                        </button>
-                                      </div>
-                                      <div className="addon-prod-group-list">
-                                        {group.products.map((prod) => (
-                                          <div
-                                            key={prod.prod_id}
-                                            className="addon-prod-group-row"
+                                          <label
+                                            className="addon-prod-group-head"
+                                            data-checked={
+                                              allGroupSelected || undefined
+                                            }
+                                            data-indeterminate={
+                                              someGroupSelected || undefined
+                                            }
                                           >
-                                            <Check
-                                              label={prod.prod_name}
-                                              checked={selectedProductIds.includes(
-                                                prod.prod_id,
-                                              )}
-                                              onChange={() =>
-                                                toggleAddonProduct(prod.prod_id)
+                                            <input
+                                              type="checkbox"
+                                              className="addon-check-input"
+                                              checked={allGroupSelected}
+                                              aria-label={
+                                                addonProductSearch.trim()
+                                                  ? `تحديد المطابق في ${group.title}`
+                                                  : `تحديد تصنيف ${group.title}`
                                               }
+                                              ref={(el) => {
+                                                if (el) {
+                                                  el.indeterminate =
+                                                    someGroupSelected;
+                                                }
+                                              }}
+                                              onChange={() => {
+                                                const next = allGroupSelected
+                                                  ? selectedProductIds.filter(
+                                                      (id) =>
+                                                        !groupIds.includes(id),
+                                                    )
+                                                  : [
+                                                      ...new Set([
+                                                        ...selectedProductIds,
+                                                        ...groupIds,
+                                                      ]),
+                                                    ];
+                                                setSelectedProductIds(next);
+                                                if (
+                                                  selectedProductIds.length ===
+                                                    0 &&
+                                                  next.length > 0
+                                                ) {
+                                                  setActive(true);
+                                                } else if (next.length === 0) {
+                                                  setActive(false);
+                                                }
+                                              }}
                                             />
-                                            <bdi>{money(prod.price)}</bdi>
+                                            <span className="addon-prod-group-title">
+                                              <span>{group.title}</span>
+                                              <span
+                                                className="addon-prod-group-count"
+                                                data-active={
+                                                  selectedInGroup > 0 ||
+                                                  undefined
+                                                }
+                                              >
+                                                <bdi>
+                                                  {selectedInGroup > 0
+                                                    ? `${selectedInGroup} / ${groupIds.length}`
+                                                    : groupIds.length}
+                                                </bdi>
+                                              </span>
+                                            </span>
+                                            <span
+                                              className="addon-check-box"
+                                              aria-hidden="true"
+                                            >
+                                              {allGroupSelected ? (
+                                                <CheckIcon
+                                                  size={13}
+                                                  strokeWidth={2.8}
+                                                />
+                                              ) : someGroupSelected ? (
+                                                <Minus
+                                                  size={13}
+                                                  strokeWidth={2.8}
+                                                />
+                                              ) : null}
+                                            </span>
+                                          </label>
+                                          <div className="addon-prod-group-list">
+                                            {group.products.map((prod) => {
+                                              const checked =
+                                                selectedProductIds.includes(
+                                                  prod.prod_id,
+                                                );
+                                              return (
+                                                <label
+                                                  key={prod.prod_id}
+                                                  className="addon-prod-group-row"
+                                                  data-checked={
+                                                    checked || undefined
+                                                  }
+                                                >
+                                                  <input
+                                                    type="checkbox"
+                                                    className="addon-check-input"
+                                                    aria-label={prod.prod_name}
+                                                    checked={checked}
+                                                    onChange={() =>
+                                                      toggleAddonProduct(
+                                                        prod.prod_id,
+                                                      )
+                                                    }
+                                                  />
+                                                  <span className="addon-prod-row-main">
+                                                    <span
+                                                      className="addon-check-box"
+                                                      aria-hidden="true"
+                                                    >
+                                                      {checked && (
+                                                        <CheckIcon
+                                                          size={13}
+                                                          strokeWidth={2.8}
+                                                        />
+                                                      )}
+                                                    </span>
+                                                    <span className="addon-prod-row-name">
+                                                      {prod.prod_name}
+                                                    </span>
+                                                  </span>
+                                                  <bdi className="addon-prod-row-price">
+                                                    {money(prod.price)}
+                                                  </bdi>
+                                                </label>
+                                              );
+                                            })}
                                           </div>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
+                                        </div>
+                                      );
+                                    },
+                                  )}
+                                </div>
+                                <div
+                                  className="addon-prod-pager"
+                                  role="navigation"
+                                  aria-label="ترقيم صفحات المنتجات"
+                                >
+                                  <span className="addon-prod-pager-info">
+                                    عرض{' '}
+                                    <bdi>
+                                      {addonProductPagination.startIndex + 1}–
+                                      {addonProductPagination.endIndex}
+                                    </bdi>{' '}
+                                    من{' '}
+                                    <bdi>
+                                      {addonProductPagination.totalMatching}
+                                    </bdi>{' '}
+                                    · الصفحة{' '}
+                                    <bdi>{addonProductPagination.safePage}</bdi>{' '}
+                                    من{' '}
+                                    <bdi>
+                                      {addonProductPagination.totalPages}
+                                    </bdi>
+                                  </span>
+                                  <div className="addon-prod-pager-controls">
+                                    <button
+                                      type="button"
+                                      className="addon-prod-page-btn"
+                                      aria-label="الصفحة السابقة للمنتجات"
+                                      disabled={
+                                        addonProductPagination.safePage <= 1
+                                      }
+                                      onClick={() =>
+                                        setAddonProductPage(
+                                          addonProductPagination.safePage - 1,
+                                        )
+                                      }
+                                    >
+                                      <ArrowRight
+                                        size={15}
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                    {visiblePageNumbers(
+                                      addonProductPagination.safePage,
+                                      addonProductPagination.totalPages,
+                                    ).map((entry, idx) =>
+                                      entry === 'ellipsis' ? (
+                                        <span
+                                          key={`e-${idx}`}
+                                          className="addon-prod-page-ellipsis"
+                                          aria-hidden="true"
+                                        >
+                                          …
+                                        </span>
+                                      ) : (
+                                        <button
+                                          key={entry}
+                                          type="button"
+                                          className="addon-prod-page-btn"
+                                          aria-label={`صفحة المنتجات ${entry}`}
+                                          aria-current={
+                                            entry ===
+                                            addonProductPagination.safePage
+                                              ? 'page'
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            setAddonProductPage(entry)
+                                          }
+                                        >
+                                          <bdi>{entry}</bdi>
+                                        </button>
+                                      ),
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="addon-prod-page-btn"
+                                      aria-label="الصفحة التالية للمنتجات"
+                                      disabled={
+                                        addonProductPagination.safePage >=
+                                        addonProductPagination.totalPages
+                                      }
+                                      onClick={() =>
+                                        setAddonProductPage(
+                                          addonProductPagination.safePage + 1,
+                                        )
+                                      }
+                                    >
+                                      <ArrowLeft size={15} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </>
                             )}
                           </>
                         )}
@@ -2852,6 +3279,28 @@ export function CatalogEditor({
                 </AlertBanner>
               </div>
             )}
+
+            {editingOffer && onRequestDeleteOffer && (
+              <div className="cat-danger-zone">
+                <div className="cat-danger-head">
+                  <h3>مسح العرض</h3>
+                  <div className="cat-danger-actions">
+                    <button
+                      type="button"
+                      className="button compact-sm danger"
+                      onClick={() => onRequestDeleteOffer(editingOffer)}
+                    >
+                      <Trash2 size={15} />
+                      مسح العرض نهائياً
+                    </button>
+                  </div>
+                </div>
+                <AlertBanner tone="info">
+                  يمكن مسح العرض نهائياً في أي وقت مع إزالته من العروض الحالية
+                  والحفاظ الكامل على سجل الطلبات السابقة.
+                </AlertBanner>
+              </div>
+            )}
           </fieldset>
         </form>
       )}
@@ -2955,7 +3404,7 @@ function AddonLinks({
   const inheritedAddons = addons.filter((a) => {
     const scope = a.scope ?? 'products';
     if (!a.is_active) return false;
-    if (scope === 'all') return true;
+    if (scope === 'all') return Boolean(product.cat_id);
     if (scope === 'categories' && product.cat_id) {
       return (a.linked_category_ids ?? []).includes(product.cat_id);
     }

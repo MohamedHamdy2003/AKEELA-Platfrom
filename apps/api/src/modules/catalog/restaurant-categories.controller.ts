@@ -39,10 +39,10 @@ export class RestaurantCategoriesController {
     @Query() query: ListCategoriesQuery,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const pagination = resolvePagination(query);
     const { items, total, productCounts } = await this.catalog.listCategories(
-      profile.rest_id,
+      restId,
       {
         skip: pagination.skip,
         take: pagination.take,
@@ -64,8 +64,8 @@ export class RestaurantCategoriesController {
     @Body() body: CreateCategoryDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const category = await this.catalog.createCategory(profile.rest_id, body);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const category = await this.catalog.createCategory(restId, body);
     return reply(serializeCategory(category, 0), 'Category created.');
   }
 
@@ -77,9 +77,9 @@ export class RestaurantCategoriesController {
     @Body() body: UpdateCategoryDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const { category, productCount } = await this.catalog.updateCategory(
-      profile.rest_id,
+      restId,
       catId,
       body,
     );
@@ -96,8 +96,8 @@ export class RestaurantCategoriesController {
     @Param('cat_id') catId: string,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    await this.catalog.deleteCategory(profile.rest_id, catId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    await this.catalog.deleteCategory(restId, catId);
     return reply(null, 'Category deleted.');
   }
 }

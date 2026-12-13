@@ -34,7 +34,7 @@ services:
     security_opt: ['no-new-privileges:true']
     environment: &api-environment
       NODE_ENV: production
-      NODE_OPTIONS: '--max-old-space-size=384'
+      NODE_OPTIONS: '--max-old-space-size=512'
       PORT: '3000'
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
       TZ: Africa/Cairo
@@ -118,11 +118,13 @@ services:
       test:
         [
           'CMD',
-          'node',
-          '-e',
-          "fetch('http://127.0.0.1:3000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          'curl',
+          '-fsS',
+          '--max-time',
+          '3',
+          'http://127.0.0.1:3000/api/v1/health/ready',
         ]
-      interval: 10s
+      interval: 15s
       timeout: 5s
       retries: 6
       start_period: 20s
@@ -178,7 +180,17 @@ services:
         '-c',
         'log_lock_waits=on',
         '-c',
-        'log_temp_files=0',
+        'log_temp_files=1024',
+        '-c',
+        'jit=off',
+        '-c',
+        'autovacuum_vacuum_scale_factor=0.05',
+        '-c',
+        'autovacuum_analyze_scale_factor=0.02',
+        '-c',
+        'max_parallel_workers_per_gather=1',
+        '-c',
+        'max_parallel_workers=2',
       ]
     environment:
       POSTGRES_USER: akeela
@@ -189,7 +201,7 @@ services:
     networks: [database]
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U akeela -d akeela']
-      interval: 5s
+      interval: 10s
       timeout: 3s
       retries: 10
   caddy:
@@ -209,6 +221,7 @@ services:
       retries: 3
       start_period: 10s
     environment:
+      GOMEMLIMIT: 200MiB
       APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:?Set ADMIN_DOMAIN}
