@@ -275,6 +275,7 @@ function ProfileForm({
                 coordinates={coordinates}
                 onChoose={setCoordinates}
                 editable={canManage && !busy}
+                showTools
               />
             </Suspense>
             <Field

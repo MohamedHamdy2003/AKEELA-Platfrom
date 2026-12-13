@@ -481,7 +481,7 @@ export function RestaurantAnalyticsScreen({
             <section className="panel rst-card">
               <div className="rst-card-head">
                 <div>
-                  <h2>صحة المنيو والعروض</h2>
+                  <h2>المنيو والعروض</h2>
                   <p className="rst-card-sub">
                     ملخص العناصر المتاحة حالياً للعملاء في تطبيق أكيلة
                   </p>

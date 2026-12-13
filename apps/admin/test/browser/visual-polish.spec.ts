@@ -131,3 +131,56 @@ test('admin auth centers the login card without a side hero panel', async ({
     animations: 'disabled',
   });
 });
+
+test('order status cards and badges show custom tooltips without native title or overflow', async ({
+  page,
+}) => {
+  await portalFixture(page, 'Admin');
+  await login(page);
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'الطلبات', exact: true })
+    .click();
+
+  const cards = page.locator('.metrics .metric[data-tooltip]');
+  await expect(cards).toHaveCount(7);
+  await expect(cards.first()).toHaveAttribute('data-status', 'Pending');
+  await expect(cards.first()).toHaveAttribute(
+    'data-tooltip',
+    /قبوله من المطعم/,
+  );
+
+  const nativeTitledCards = await page
+    .locator('.metrics .metric[title]')
+    .count();
+  expect(nativeTitledCards).toBe(0);
+
+  const badges = page.locator('tbody .badge[data-tooltip]');
+  await expect(badges.first()).toBeVisible();
+  expect(await page.locator('tbody .badge[title]').count()).toBe(0);
+
+  for (const width of [1536, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    for (const index of [0, 3, 6]) {
+      const card = cards.nth(index);
+      await card.hover();
+      await expect
+        .poll(() =>
+          card.evaluate((el) => getComputedStyle(el, '::after').opacity),
+        )
+        .toBe('1');
+      if (index === 0) {
+        await page.screenshot({
+          path: join(tmpdir(), `akeela-polish-admin-card-tooltip-${width}.png`),
+        });
+      }
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        )
+        .toBe(true);
+    }
+  }
+});
