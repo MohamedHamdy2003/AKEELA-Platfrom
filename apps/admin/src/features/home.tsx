@@ -607,7 +607,7 @@ export function Home({
                     );
                     return (
                       <li
-                        key={`${item.rest_id}-${item.item_name}`}
+                        key={`${item.rest_id}-${item.item_name}-${idx}`}
                         className="adm-rank-row"
                       >
                         <span

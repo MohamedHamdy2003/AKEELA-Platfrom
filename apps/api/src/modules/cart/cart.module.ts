@@ -22,5 +22,8 @@ export class CartModule implements OnModuleInit {
     this.catalog.registerBeforeAddonDelete((restId, addonId, manager) =>
       this.cart.removeCartItemsUsingAddon(restId, addonId, manager),
     );
+    this.catalog.registerBeforeOfferDelete((restId, offerId, manager) =>
+      this.cart.removeCartItemsUsingOffer(restId, offerId, manager),
+    );
   }
 }

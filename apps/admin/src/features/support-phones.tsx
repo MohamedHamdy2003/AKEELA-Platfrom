@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ApiError } from '@akeela/portal/api';
 import type { SupportPhone } from '@akeela/portal/models';
 import {
   Failure,
@@ -89,8 +90,11 @@ function SupportModal({
 }
 
 export function SupportPhones() {
-  const [phones, setPhones] = useState<SupportPhone[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = api.readCached<SupportPhone[]>('/admin/support/phones');
+  const [phones, setPhones] = useState<SupportPhone[]>(
+    () => initialCached?.data ?? [],
+  );
+  const [loading, setLoading] = useState(() => !initialCached);
   const [loadError, setLoadError] = useState<unknown>(null);
 
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -245,7 +249,7 @@ export function SupportPhones() {
   };
 
   const movePhone = async (item: SupportPhone, direction: -1 | 1) => {
-    if (busy) return;
+    if (busy || filter !== 'all') return;
     const targetOrder = item.display_order + direction;
     if (targetOrder < 1 || targetOrder > phones.length) return;
     setBusy(true);
@@ -287,6 +291,7 @@ export function SupportPhones() {
   };
 
   const isInternationalInput = phoneNumber.trim().startsWith('+');
+  const formFieldErrors = formError instanceof ApiError ? formError.fields : {};
 
   return (
     <div className="support-page">
@@ -466,8 +471,12 @@ export function SupportPhones() {
                       type="button"
                       className="support-icon-btn"
                       aria-label={`تحريك ${item.label} لأعلى`}
-                      title="تحريك لأعلى"
-                      disabled={busy || globalIndex <= 0}
+                      title={
+                        filter !== 'all'
+                          ? 'إعادة الترتيب متاحة عند عرض «الكل»'
+                          : 'تحريك لأعلى'
+                      }
+                      disabled={busy || filter !== 'all' || globalIndex <= 0}
                       onClick={() => void movePhone(item, -1)}
                     >
                       <ArrowUp size={14} aria-hidden="true" />
@@ -476,9 +485,14 @@ export function SupportPhones() {
                       type="button"
                       className="support-icon-btn"
                       aria-label={`تحريك ${item.label} لأسفل`}
-                      title="تحريك لأسفل"
+                      title={
+                        filter !== 'all'
+                          ? 'إعادة الترتيب متاحة عند عرض «الكل»'
+                          : 'تحريك لأسفل'
+                      }
                       disabled={
                         busy ||
+                        filter !== 'all' ||
                         globalIndex === -1 ||
                         globalIndex >= phones.length - 1
                       }
@@ -547,7 +561,11 @@ export function SupportPhones() {
           onSubmit={(e) => void submitForm(e)}
         >
           {formError ? <Failure error={formError} /> : null}
-          <Field label="اسم الرقم / القسم">
+          <Field
+            label="اسم الرقم / القسم"
+            name="label"
+            errors={formFieldErrors}
+          >
             <input
               type="text"
               required
@@ -558,7 +576,11 @@ export function SupportPhones() {
               onChange={(e) => setLabel(e.target.value)}
             />
           </Field>
-          <Field label="رقم الهاتف">
+          <Field
+            label="رقم الهاتف"
+            name="phone_number"
+            errors={formFieldErrors}
+          >
             <input
               type="text"
               dir="ltr"
@@ -579,7 +601,11 @@ export function SupportPhones() {
             يدعم الأرقام الدولية بصيغة <code>+2010…</code> أو الخطوط الساخنة من
             4 إلى 6 أرقام (مثل <code>19123</code>).
           </p>
-          <Field label="ساعات العمل (اختياري)">
+          <Field
+            label="ساعات العمل (اختياري)"
+            name="working_hours"
+            errors={formFieldErrors}
+          >
             <input
               type="text"
               maxLength={120}

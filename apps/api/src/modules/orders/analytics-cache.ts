@@ -1,4 +1,5 @@
 import type { DataSource } from 'typeorm';
+import { cairoDateString, cairoDayStartUtc } from '../../common/time';
 import type { AnalyticsRange } from './orders.dto';
 
 export interface AnalyticsWindow {
@@ -12,12 +13,7 @@ export interface AnalyticsWindow {
 }
 
 export function cairoDateIso(now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Cairo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
+  return cairoDateString(now);
 }
 
 export function addDaysIso(isoDate: string, deltaDays: number): string {
@@ -27,102 +23,63 @@ export function addDaysIso(isoDate: string, deltaDays: number): string {
 }
 
 /**
- * Resolve an inclusive custom Africa/Cairo date range [dateFrom..dateTo].
+ * Resolve an inclusive custom Africa/Cairo date range [dateFrom..dateTo] in pure JS (0 DB roundtrips).
  */
-export async function resolveCustomCairoWindow(
-  db: DataSource,
+export function resolveCustomCairoWindow(
+  _db: DataSource,
   dateFrom: string,
   dateTo: string,
 ): Promise<AnalyticsWindow> {
-  const [{ today_iso, since, until, prev_since, days }] = (await db.query(
-    `WITH bounds AS (
-      SELECT
-        (NOW() AT TIME ZONE 'Africa/Cairo')::date AS today_date,
-        CAST($1 AS date) AS start_date,
-        CAST($2 AS date) AS end_date
-    )
-    SELECT
-      to_char(today_date, 'YYYY-MM-DD') AS today_iso,
-      (start_date::timestamp AT TIME ZONE 'Africa/Cairo') AS since,
-      ((end_date + 1)::timestamp AT TIME ZONE 'Africa/Cairo') AS until,
-      ((start_date - ((end_date - start_date) + 1))::timestamp AT TIME ZONE 'Africa/Cairo') AS prev_since,
-      ((end_date - start_date) + 1)::int AS days
-    FROM bounds`,
-    [dateFrom, dateTo],
-  )) as [
-    {
-      today_iso: string;
-      since: Date;
-      until: Date;
-      prev_since: Date;
-      days: number;
-    },
-  ];
+  const todayIso = cairoDateIso();
+  const fromUtc = Date.parse(`${dateFrom}T00:00:00Z`);
+  const toUtc = Date.parse(`${dateTo}T00:00:00Z`);
+  const days = Math.round((toUtc - fromUtc) / 86_400_000) + 1;
+  const endNextIso = addDaysIso(dateTo, 1);
+  const prevStartIso = addDaysIso(dateFrom, -days);
 
-  return {
-    todayIso: today_iso,
+  return Promise.resolve({
+    todayIso,
     startIso: dateFrom,
     endIso: dateTo,
-    since: new Date(since),
-    until: new Date(until),
-    prevSince: new Date(prev_since),
-    days: Number(days),
-  };
+    since: cairoDayStartUtc(dateFrom),
+    until: cairoDayStartUtc(endNextIso),
+    prevSince: cairoDayStartUtc(prevStartIso),
+    days,
+  });
 }
 
 /**
- * Resolve Cairo calendar window bounds in a single SQL round-trip.
+ * Resolve Cairo calendar window bounds in pure JS (0 DB roundtrips, DST-safe).
  */
-export async function resolveCairoAnalyticsWindow(
-  db: DataSource,
+export function resolveCairoAnalyticsWindow(
+  _db: DataSource,
   range: AnalyticsRange,
 ): Promise<AnalyticsWindow> {
+  const todayIso = cairoDateIso();
   if (range === 'all') {
-    const [{ today_iso }] = (await db.query(
-      "SELECT to_char((NOW() AT TIME ZONE 'Africa/Cairo')::date, 'YYYY-MM-DD') AS today_iso",
-    )) as [{ today_iso: string }];
-    return {
-      todayIso: today_iso,
+    return Promise.resolve({
+      todayIso,
       startIso: null,
       since: null,
       prevSince: null,
       days: null,
-    };
+    });
   }
 
   const days =
     range === 'today' ? 1 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
+  const startIso = addDaysIso(todayIso, -(days - 1));
+  const tomorrowIso = addDaysIso(todayIso, 1);
+  const prevStartIso = addDaysIso(todayIso, -(days * 2 - 1));
 
-  const [{ today_iso, start_iso, since, until, prev_since }] = (await db.query(
-    `WITH bounds AS (
-      SELECT (NOW() AT TIME ZONE 'Africa/Cairo')::date AS today_date
-    )
-    SELECT
-      to_char(today_date, 'YYYY-MM-DD') AS today_iso,
-      to_char(today_date - ($1::int - 1), 'YYYY-MM-DD') AS start_iso,
-      ((today_date - ($1::int - 1))::timestamp AT TIME ZONE 'Africa/Cairo') AS since,
-      ((today_date + 1)::timestamp AT TIME ZONE 'Africa/Cairo') AS until,
-      ((today_date - ($1::int * 2 - 1))::timestamp AT TIME ZONE 'Africa/Cairo') AS prev_since
-    FROM bounds`,
-    [days],
-  )) as [
-    {
-      today_iso: string;
-      start_iso: string;
-      since: Date;
-      until: Date;
-      prev_since: Date;
-    },
-  ];
-
-  return {
-    todayIso: today_iso,
-    startIso: start_iso,
-    since: new Date(since),
-    until: new Date(until),
-    prevSince: new Date(prev_since),
+  return Promise.resolve({
+    todayIso,
+    startIso,
+    since: cairoDayStartUtc(startIso),
+    until: cairoDayStartUtc(tomorrowIso),
+    prevSince: cairoDayStartUtc(prevStartIso),
     days,
-  };
+  });
 }
 
 /**
@@ -137,7 +94,7 @@ export class AnalyticsCache {
   private readonly inflight = new Map<string, Promise<unknown>>();
 
   constructor(
-    private readonly ttlMs = 20_000,
+    private readonly ttlMs = 45_000,
     private readonly maxEntries = 500,
   ) {}
 

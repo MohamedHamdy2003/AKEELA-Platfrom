@@ -32,9 +32,10 @@ import {
   onDelete: 'SET NULL',
   onUpdate: 'RESTRICT',
 })
+// PostgreSQL 15+ column-scoped ON DELETE SET NULL (offer_id) is enforced by migration 1796100000000.
 @ForeignKey('offers', ['rest_id', 'offer_id'], ['rest_id', 'offer_id'], {
   name: 'fk_order_items_offer',
-  onDelete: 'RESTRICT',
+  onDelete: 'SET NULL',
   onUpdate: 'RESTRICT',
 })
 @Check(

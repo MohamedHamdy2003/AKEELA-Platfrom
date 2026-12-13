@@ -21,6 +21,11 @@ else
  apt-get install -y curl util-linux
 fi
 timedatectl set-timezone Africa/Cairo
+cat > /etc/sysctl.d/99-akeela-quic.conf <<'EOF'
+net.core.rmem_max=7500000
+net.core.wmem_max=7500000
+EOF
+sysctl --system >/dev/null 2>&1 || true
 id "$user" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$user"
 usermod -aG docker "$user"
 install -d -m 0750 -o "$user" -g "$user" /opt/akeela /opt/akeela/releases

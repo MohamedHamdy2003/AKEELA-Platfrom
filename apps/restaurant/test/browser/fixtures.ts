@@ -60,6 +60,19 @@ export async function setup(page: Page, activation = 'Active') {
       is_active: true,
     },
   ];
+  const offers: Array<{
+    offer_id: string;
+    rest_id: string;
+    offer_title: string;
+    offer_description: string | null;
+    initial_price: string;
+    real_price: string;
+    offer_image_url: string | null;
+    is_active: boolean;
+    starts_at: string;
+    expires_at: string;
+  }> = [];
+  let nextOfferId = 400;
   let nextCatId = 101;
   const products: Array<{
     prod_id: string;
@@ -753,9 +766,37 @@ export async function setup(page: Page, activation = 'Active') {
         if (productAddons[i]!.addon_id === addonId) productAddons.splice(i, 1);
       }
       data = null;
-    } else if (path === '/restaurant/offers') {
-      data = method === 'GET' ? [] : { offer_id: '400', ...body };
-      meta = { page: 1, per_page: 20, total: 0, last_page: 1 };
+    } else if (path === '/restaurant/offers' && method === 'GET') {
+      data = offers;
+      meta = {
+        page: 1,
+        per_page: 20,
+        total: offers.length,
+        last_page: 1,
+      };
+    } else if (path === '/restaurant/offers' && method === 'POST') {
+      const created = {
+        offer_id: String(nextOfferId++),
+        rest_id: profile.rest_id,
+        offer_title: String(body.offer_title ?? ''),
+        offer_description: (body.offer_description as string | null) ?? null,
+        initial_price: String(body.initial_price ?? '0.00'),
+        real_price: String(body.real_price ?? '0.00'),
+        offer_image_url: (body.offer_image_url as string | null) ?? null,
+        is_active: body.is_active !== false,
+        starts_at: String(body.starts_at ?? ''),
+        expires_at: String(body.expires_at ?? ''),
+      };
+      offers.unshift(created);
+      data = created;
+    } else if (
+      /^\/restaurant\/offers\/\d+$/.test(path) &&
+      method === 'DELETE'
+    ) {
+      const offerId = path.split('/').at(-1)!;
+      const idx = offers.findIndex((o) => o.offer_id === offerId);
+      if (idx >= 0) offers.splice(idx, 1);
+      data = null;
     } else if (path.startsWith('/auth/')) data = null;
     else
       throw new Error('Unexpected mocked API request: ' + method + ' ' + path);

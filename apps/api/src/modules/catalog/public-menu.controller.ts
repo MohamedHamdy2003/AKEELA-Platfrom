@@ -127,8 +127,10 @@ export class PublicMenuController {
   @Get(':rest_id')
   @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
   async getRestaurant(@Param('rest_id') restId: string) {
-    const profile = await this.catalog.getPublicRestaurant(restId);
-    const activeOffersCount = await this.catalog.countActiveOffers(restId);
+    const [profile, activeOffersCount] = await Promise.all([
+      this.catalog.getPublicRestaurant(restId),
+      this.catalog.countActiveOffers(restId),
+    ]);
     return {
       success: true,
       message: 'Request completed.',

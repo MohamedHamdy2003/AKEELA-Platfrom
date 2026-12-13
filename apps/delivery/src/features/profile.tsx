@@ -149,7 +149,10 @@ export function CompanyForm({
         <h2>تعديل بيانات الشركة</h2>
         {!!error && <Failure error={error} />}
         {notice && <Notice>{notice}</Notice>}
-        <form onSubmit={(event) => void submit(event)}>
+        <form
+          key={`${company.company_name}\u0000${company.company_phone}\u0000${company.company_email ?? ''}\u0000${company.company_address}`}
+          onSubmit={(event) => void submit(event)}
+        >
           <fieldset disabled={busy}>
             <div className="form-grid">
               {(

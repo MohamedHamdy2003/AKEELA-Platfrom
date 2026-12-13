@@ -18,10 +18,13 @@ export function databaseOptions(
     logging: false,
     extra: {
       max: 20,
-      idleTimeoutMillis: 30000,
+      ...(process.env.NODE_ENV === 'test' ? {} : { min: 4 }),
+      idleTimeoutMillis: 120_000,
       connectionTimeoutMillis: 5000,
       statement_timeout: 10000,
       idle_in_transaction_session_timeout: 30000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
     },
     invalidWhereValuesBehavior: { null: 'throw', undefined: 'throw' },
   };

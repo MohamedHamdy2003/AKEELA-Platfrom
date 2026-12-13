@@ -30,7 +30,7 @@ import {
 })
 @ForeignKey('offers', ['rest_id', 'offer_id'], ['rest_id', 'offer_id'], {
   name: 'fk_cart_items_offer',
-  onDelete: 'RESTRICT',
+  onDelete: 'CASCADE',
   onUpdate: 'RESTRICT',
 })
 @Check(

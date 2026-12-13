@@ -52,6 +52,16 @@ export class RestaurantAnalyticsService {
     if (actor.role !== 'Restaurant') {
       throw new ApiError(403, 'FORBIDDEN', 'Restaurant access required.');
     }
+    if (actor.restId) {
+      if (actor.restActivationStatus !== 'Active') {
+        throw new ApiError(
+          403,
+          'RESTAURANT_NOT_ACTIVE',
+          'Restaurant activation is required to view analytics.',
+        );
+      }
+      return actor.restId;
+    }
     const account = await this.users.byId(actor.userId);
     if (
       !account ||
@@ -87,22 +97,9 @@ export class RestaurantAnalyticsService {
     );
   }
 
-  private async assertActiveAdmin(actor: AuthActor): Promise<void> {
+  private assertActiveAdmin(actor: AuthActor): void {
     if (actor.role !== 'Admin') {
       throw new ApiError(403, 'FORBIDDEN', 'Admin access required.');
-    }
-    const account = await this.users.byId(actor.userId);
-    if (
-      !account ||
-      account.role !== 'Admin' ||
-      !account.is_active ||
-      !account.email_verified_at
-    ) {
-      throw new ApiError(
-        403,
-        'FORBIDDEN',
-        'An active verified admin account is required.',
-      );
     }
   }
 
@@ -111,7 +108,7 @@ export class RestaurantAnalyticsService {
     restId: string,
     query: AdminRestaurantAnalyticsQuery,
   ) {
-    await this.assertActiveAdmin(actor);
+    this.assertActiveAdmin(actor);
     if (!/^[1-9]\d{0,18}$/.test(restId)) {
       throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found.');
     }

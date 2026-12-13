@@ -42,9 +42,9 @@ export class RestaurantProductsController {
     @Query() query: ListRestaurantProductsQuery,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const pagination = resolvePagination(query);
-    const { items, total } = await this.catalog.listProducts(profile.rest_id, {
+    const { items, total } = await this.catalog.listProducts(restId, {
       cat_id: query.cat_id,
       unlinked: query.unlinked,
       search: query.search,
@@ -65,8 +65,8 @@ export class RestaurantProductsController {
     @Param('prod_id') prodId: string,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const product = await this.catalog.getProduct(profile.rest_id, prodId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const product = await this.catalog.getProduct(restId, prodId);
     return reply(serializeProduct(product));
   }
 
@@ -76,8 +76,8 @@ export class RestaurantProductsController {
     @Body() body: CreateProductDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const product = await this.catalog.createProduct(profile.rest_id, body);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const product = await this.catalog.createProduct(restId, body);
     return reply(serializeProduct(product), 'Product created.');
   }
 
@@ -89,12 +89,8 @@ export class RestaurantProductsController {
     @Body() body: UpdateProductDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const product = await this.catalog.updateProduct(
-      profile.rest_id,
-      prodId,
-      body,
-    );
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const product = await this.catalog.updateProduct(restId, prodId, body);
     return reply(serializeProduct(product), 'Product updated.');
   }
 
@@ -105,8 +101,8 @@ export class RestaurantProductsController {
     @Param('prod_id') prodId: string,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    await this.catalog.deleteProduct(profile.rest_id, prodId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    await this.catalog.deleteProduct(restId, prodId);
     return reply(null, 'Product deleted.');
   }
 
@@ -116,8 +112,8 @@ export class RestaurantProductsController {
     @Param('prod_id') prodId: string,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const items = await this.catalog.listProductAddons(profile.rest_id, prodId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const items = await this.catalog.listProductAddons(restId, prodId);
     return reply(
       items.map(({ link, addon, linkedProductIds, linkedCategoryIds }) =>
         serializeProductAddon(link, addon, linkedProductIds, linkedCategoryIds),
@@ -135,14 +131,9 @@ export class RestaurantProductsController {
     @Body() body: SetProductAddonDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const { link, addon, linkedProductIds, linkedCategoryIds } =
-      await this.catalog.setProductAddon(
-        profile.rest_id,
-        prodId,
-        addonId,
-        body,
-      );
+      await this.catalog.setProductAddon(restId, prodId, addonId, body);
     return reply(
       serializeProductAddon(link, addon, linkedProductIds, linkedCategoryIds),
       'Product addon updated.',

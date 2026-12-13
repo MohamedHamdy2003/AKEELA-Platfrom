@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Header } from '@nestjs/common';
 import { PublicRoute } from '../../common/http/public-route.decorator';
 import { SupportService } from './support.service';
 
@@ -8,6 +8,7 @@ export class SupportController {
   constructor(private readonly support: SupportService) {}
 
   @Get('phones')
+  @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120')
   async listPhones() {
     return {
       success: true,

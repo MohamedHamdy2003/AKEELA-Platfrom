@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -16,6 +16,7 @@ import {
   ActivityBadge,
   Failure,
   Field,
+  Loading,
   Pager,
   PageTitle,
   ResourceState,
@@ -25,8 +26,13 @@ import {
 import { api } from '../lib/api';
 import { DetailWorkspace } from '../components/detail-workspace';
 import { EmailVerification } from '../components/email-verification';
-import { RestaurantWorkspace } from './restaurant-workspace';
 import './restaurants.css';
+
+const loadRestaurantWorkspace = () =>
+  import('./restaurant-workspace').then((m) => ({
+    default: m.RestaurantWorkspace,
+  }));
+const RestaurantWorkspace = lazy(loadRestaurantWorkspace);
 
 export function Restaurants({
   revision = 0,
@@ -162,13 +168,15 @@ export function Restaurants({
   return (
     <>
       {activeWorkspaceRest ? (
-        <RestaurantWorkspace
-          restaurant={activeWorkspaceRest}
-          revision={revision}
-          analyticsRevision={analyticsRevision}
-          onBack={() => setWorkspaceRest(null)}
-          onRequestActivation={(action) => setConfirmAction(action)}
-        />
+        <Suspense fallback={<Loading />}>
+          <RestaurantWorkspace
+            restaurant={activeWorkspaceRest}
+            revision={revision}
+            analyticsRevision={analyticsRevision}
+            onBack={() => setWorkspaceRest(null)}
+            onRequestActivation={(action) => setConfirmAction(action)}
+          />
+        </Suspense>
       ) : (
         <DetailWorkspace
           selectedKey={item ? selected : null}
@@ -238,6 +246,8 @@ export function Restaurants({
                   <button
                     type="button"
                     className="button primary restaurant-goto-btn"
+                    onMouseEnter={() => void loadRestaurantWorkspace()}
+                    onFocus={() => void loadRestaurantWorkspace()}
                     onClick={() => {
                       setWorkspaceRest(item);
                       setSelected(null);

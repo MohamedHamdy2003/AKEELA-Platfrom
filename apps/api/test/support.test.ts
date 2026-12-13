@@ -48,6 +48,14 @@ test('CreateSupportPhoneDto validates international E.164 numbers, hotlines, and
   });
   assert.equal((await validate(update)).length, 0);
 
+  const nullNonNullableUpdate = plainToInstance(UpdateSupportPhoneDto, {
+    label: null,
+    phone_number: null,
+    display_order: null,
+    is_active: null,
+  });
+  assert.equal((await validate(nullNonNullableUpdate)).length, 4);
+
   const q = plainToInstance(ListAdminSupportPhonesQuery, {
     is_active: 'false',
   });

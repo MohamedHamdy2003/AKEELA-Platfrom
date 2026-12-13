@@ -39,6 +39,10 @@ export class ApiClient {
   private generation = 0;
   private refreshing: Promise<void> | null = null;
   private restoring: Promise<User | null> | null = null;
+  private readonly getCache = new Map<
+    string,
+    { data: Envelope<unknown>; fetchedAt: number }
+  >();
   onSessionEnd?: () => void;
   onActivationDenied?: () => void;
   constructor(
@@ -56,13 +60,38 @@ export class ApiClient {
   setSession(tokens: Tokens) {
     this.generation++;
     this.tokens = tokens;
+    this.getCache.clear();
     this.sessionStore?.write(tokens);
   }
   clearSession() {
     this.generation++;
     this.tokens = null;
+    this.getCache.clear();
     this.sessionStore?.clear();
     this.onSessionEnd?.();
+  }
+  hasStoredSession(): boolean {
+    return Boolean(this.tokens ?? this.sessionStore?.read());
+  }
+  readCached<T>(path: string, maxAgeMs = 300_000): Envelope<T> | null {
+    const entry = this.getCache.get(path);
+    if (!entry) return null;
+    if (Date.now() - entry.fetchedAt > maxAgeMs) {
+      this.getCache.delete(path);
+      return null;
+    }
+    return entry.data as Envelope<T>;
+  }
+  clearCache() {
+    this.getCache.clear();
+  }
+  private writeCached(path: string, data: Envelope<unknown>) {
+    this.getCache.delete(path);
+    if (this.getCache.size >= 80) {
+      const oldest = this.getCache.keys().next().value;
+      if (oldest !== undefined) this.getCache.delete(oldest);
+    }
+    this.getCache.set(path, { data, fetchedAt: Date.now() });
   }
   restoreSession(): Promise<User | null> {
     if (this.restoring) return this.restoring;
@@ -74,6 +103,12 @@ export class ApiClient {
     const generation = this.generation;
     this.restoring = (async () => {
       try {
+        const access = this.tokens?.access_token;
+        const expMs = access ? decodeJwtExpiryMs(access) : null;
+        if (expMs !== null && expMs <= Date.now() + 5_000) {
+          await this.refresh();
+          if (generation !== this.generation) return null;
+        }
         const result = await this.request<User>('/me');
         if (generation !== this.generation) return null;
         if (result.data.role !== 'Restaurant') {
@@ -140,8 +175,14 @@ export class ApiClient {
     try {
       if (expMs !== null || forceRefresh) await this.refresh();
       else await this.request('/me');
-    } catch {
-      return null;
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403)
+      ) {
+        return null;
+      }
+      throw error;
     }
     return this.tokens?.access_token ?? null;
   }
@@ -257,6 +298,14 @@ export class ApiClient {
         data?.error?.fields,
         Number(response.headers.get('Retry-After')) || 0,
       );
+    }
+    const method = (options.method ?? 'GET').toUpperCase();
+    if (method === 'GET') {
+      if (!options.public && requestGeneration === this.generation) {
+        this.writeCached(path, data);
+      }
+    } else if (!options.public) {
+      this.getCache.clear();
     }
     return data;
   }

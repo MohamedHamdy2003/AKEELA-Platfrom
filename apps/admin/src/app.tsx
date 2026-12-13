@@ -15,33 +15,28 @@ import { useSessionRestore } from '@akeela/portal/use-session-restore';
 import { api, base } from './lib/api';
 import { ArabicFields } from './components/arabic-fields';
 import { AdminActions } from './features/orders';
+import { Home } from './features/home';
+import { SupportPhones } from './features/support-phones';
+import { AccountScreen, OrdersBoard } from '@akeela/portal/screens';
 
-const Home = lazy(() =>
-  import('./features/home').then((m) => ({ default: m.Home })),
-);
-const Restaurants = lazy(() =>
-  import('./features/restaurants').then((m) => ({ default: m.Restaurants })),
-);
-const Users = lazy(() =>
-  import('./features/users').then((m) => ({ default: m.Users })),
-);
+const loadRestaurants = () =>
+  import('./features/restaurants').then((m) => ({ default: m.Restaurants }));
+const loadUsersModule = () => import('./features/users');
+const loadPolicies = () =>
+  import('./features/policies').then((m) => ({ default: m.Policies }));
+
+const Restaurants = lazy(loadRestaurants);
+const Users = lazy(() => loadUsersModule().then((m) => ({ default: m.Users })));
 const Companies = lazy(() =>
-  import('./features/users').then((m) => ({ default: m.Companies })),
+  loadUsersModule().then((m) => ({ default: m.Companies })),
 );
-const OrdersBoard = lazy(() =>
-  import('@akeela/portal/screens').then((m) => ({ default: m.OrdersBoard })),
-);
-const AccountScreen = lazy(() =>
-  import('@akeela/portal/screens').then((m) => ({ default: m.AccountScreen })),
-);
-const Policies = lazy(() =>
-  import('./features/policies').then((m) => ({ default: m.Policies })),
-);
-const SupportPhones = lazy(() =>
-  import('./features/support-phones').then((m) => ({
-    default: m.SupportPhones,
-  })),
-);
+const Policies = lazy(loadPolicies);
+
+function prefetchAdminRoute(key: string) {
+  if (key === 'restaurants') void loadRestaurants();
+  else if (key === 'users' || key === 'companies') void loadUsersModule();
+  else if (key === 'policies') void loadPolicies();
+}
 const currentRoute = () => {
   if (typeof window === 'undefined') return 'home';
   if (window.location.hash.startsWith('#/')) {
@@ -107,19 +102,44 @@ function AdminWorkspace() {
     if (!user) return;
     let active = true;
     let stop: (() => void) | undefined;
-    void import('@akeela/portal/realtime').then(({ watchOrders }) => {
-      if (!active) return;
-      stop = watchOrders({
-        baseUrl: base,
-        getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
-        changed: () => setRevision((n) => n + 1),
-        status: setStatus,
+    void import('@akeela/portal/realtime')
+      .then(({ watchOrders }) => {
+        if (!active) return;
+        stop = watchOrders({
+          baseUrl: base,
+          getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
+          changed: () => setRevision((n) => n + 1),
+          status: setStatus,
+        });
+      })
+      .catch(() => {
+        if (active) setStatus('offline');
       });
-    });
     return () => {
       active = false;
       stop?.();
     };
+  }, [user?.user_id]);
+  useEffect(() => {
+    if (!user) return;
+    const win = window as Window & {
+      requestIdleCallback?: (
+        cb: () => void,
+        opts?: { timeout: number },
+      ) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const prefetch = () => {
+      void loadRestaurants();
+      void loadUsersModule();
+      void loadPolicies();
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 1200);
+    return () => window.clearTimeout(timer);
   }, [user?.user_id]);
   const navigate = (key: string, filter?: string) => {
     if (key === 'orders') setOrdersStatus(filter ?? '');
@@ -187,6 +207,7 @@ function AdminWorkspace() {
         navigation={navigation}
         route={route}
         navigate={navigate}
+        onPrefetch={prefetchAdminRoute}
         status={status}
         forceLocalLogout={forceLocalLogout}
         logout={async () => {

@@ -180,6 +180,7 @@ Product-addon PUT applies to `scope="products"` addons and returns `200` for bot
 | GET | `/restaurant/offers` | List owned offers, including inactive and expired ones. | Query: `page=1&per_page=20` | `200` · List<Offer> |
 | POST | `/restaurant/offers` | Create an offer. | Body: `{"offer_title":"Lunch Offer","offer_description":"Lunch meal","initial_price":"150.00","real_price":"130.00","offer_image_url":null,"is_active":true,"starts_at":"2026-11-12T02:00:00.000+02:00","expires_at":"2026-12-01T02:00:00.000+02:00"}` | `201` · Offer |
 | PATCH | `/restaurant/offers/{offer_id}` | Update offer details, prices, dates, or activity. | Body: `{"offer_title":"Lunch Offer","offer_description":"Lunch meal","initial_price":"150.00","real_price":"130.00","offer_image_url":null,"is_active":true,"starts_at":"2026-11-12T02:00:00.000+02:00","expires_at":"2026-12-01T02:00:00.000+02:00"}` | `200` · Offer |
+| DELETE | `/restaurant/offers/{offer_id}` | Permanently delete an owned offer while preserving historical order snapshots. | No body | `200` · Message |
 
 ## 09. Public Restaurant Menu
 

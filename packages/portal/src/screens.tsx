@@ -69,7 +69,12 @@ export function OrdersBoard({
   delivery?: boolean;
   initialStatus?: string;
   onInitialStatusConsumed?: () => void;
-  actions: (order: Order, refresh: () => void, driver?: Driver) => ReactNode;
+  actions: (
+    order: Order,
+    refresh: () => void,
+    driver?: Driver,
+    activeDrivers?: Driver[],
+  ) => ReactNode;
   dateFields?: (
     value: OrderDateFilters,
     change: (value: OrderDateFilters) => void,
@@ -114,19 +119,27 @@ export function OrdersBoard({
     revision + tick,
   );
   const counts = useResource<OrderStatusCounts>(
-      api,
-      prefix + '/orders/counts',
-      revision + tick,
-    ),
-    activeDrivers = useResource<unknown[]>(
-      api,
-      delivery ? '/delivery-company/drivers?per_page=1&is_active=true' : null,
-      tick,
+    api,
+    prefix + '/orders/counts',
+    revision + tick,
+  );
+  const [driversList, setDriversList] = useState<Driver[]>(() => {
+    if (!delivery) return [];
+    return (
+      api.readCached<Driver[]>('/delivery-company/drivers?per_page=100&page=1')
+        ?.data ?? []
     );
-  const [driversList, setDriversList] = useState<Driver[]>([]);
+  });
+  const [driversLoaded, setDriversLoaded] = useState(() =>
+    Boolean(
+      delivery &&
+      api.readCached<Driver[]>('/delivery-company/drivers?per_page=100&page=1'),
+    ),
+  );
   useEffect(() => {
     if (!delivery) {
       setDriversList([]);
+      setDriversLoaded(false);
       return;
     }
     const controller = new AbortController();
@@ -139,21 +152,30 @@ export function OrdersBoard({
         if (controller.signal.aborted) return;
         const collected = [...first.data];
         const lastPage = Math.min(first.meta?.last_page ?? 1, 20);
-        for (let nextPage = 2; nextPage <= lastPage; nextPage += 1) {
-          const batch = await api.request<Driver[]>(
-            `/delivery-company/drivers?per_page=100&page=${nextPage}`,
-            { signal: controller.signal },
+        if (lastPage > 1) {
+          const rest = await Promise.all(
+            Array.from({ length: lastPage - 1 }, (_, i) =>
+              api.request<Driver[]>(
+                `/delivery-company/drivers?per_page=100&page=${i + 2}`,
+                { signal: controller.signal },
+              ),
+            ),
           );
           if (controller.signal.aborted) return;
-          collected.push(...batch.data);
+          for (const batch of rest) collected.push(...batch.data);
         }
         setDriversList(collected);
+        setDriversLoaded(true);
       } catch {
         // Keep previously loaded drivers if transient refresh fails.
       }
     })();
     return () => controller.abort();
   }, [api, delivery, tick]);
+  const activeDriversList = useMemo(
+    () => driversList.filter((d) => d.is_active),
+    [driversList],
+  );
   const driverById = useMemo(() => {
     const map = new Map<string, Driver>();
     for (const driver of driversList) {
@@ -209,7 +231,7 @@ export function OrdersBoard({
         },
         {
           label: 'السائقون النشطون',
-          value: activeDrivers.result?.meta?.total ?? null,
+          value: driversLoaded ? activeDriversList.length : null,
           icon: <CheckCircle size={20} />,
         },
       ]
@@ -289,7 +311,12 @@ export function OrdersBoard({
                   order={detail.result.data}
                   delivery={delivery}
                   driverName={assignedDriver?.driver_name}
-                  actions={actions(detail.result.data, refresh, assignedDriver)}
+                  actions={actions(
+                    detail.result.data,
+                    refresh,
+                    assignedDriver,
+                    driversLoaded ? activeDriversList : undefined,
+                  )}
                 />
               );
             })()}

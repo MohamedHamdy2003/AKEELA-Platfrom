@@ -488,9 +488,42 @@ function renderNotFoundHtml(nonce: string): string {
 </html>`;
 }
 
-function applySecurityHeaders(res: Response, nonce: string): void {
+function renderUnavailableHtml(nonce: string): string {
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>الخدمة غير متاحة مؤقتًا — AKEELA (أكيلة)</title>
+  ${baseStyles(nonce)}
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/legal">
+        <span class="brand-mark" aria-hidden="true">A</span>
+        <span>AKEELA · أكيلة</span>
+      </a>
+    </header>
+    <section class="card">
+      <h1>الخدمة غير متاحة مؤقتًا</h1>
+      <p>تعذّر تحميل هذه الصفحة في الوقت الحالي. يُرجى المحاولة مجددًا بعد قليل.</p>
+      <div class="nav-links">
+        <a href="/legal">إعادة المحاولة</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>`;
+}
+
+function applySecurityHeaders(
+  res: Response,
+  nonce: string,
+  cacheControl: string,
+): void {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('Cache-Control', cacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -526,32 +559,44 @@ export function registerLegalPages(
   ): Promise<void> => {
     if (!checkRateLimit(req, res)) return;
     const nonce = randomBytes(16).toString('base64');
-    applySecurityHeaders(res, nonce);
     if (!POLICY_SLUG_PATTERN.test(slug) || slug.length > 80) {
+      applySecurityHeaders(res, nonce, 'no-store');
       res.status(404).send(renderNotFoundHtml(nonce));
       return;
     }
     try {
       const policy = await policies.findPublicBySlug(slug);
       if (!policy) {
+        applySecurityHeaders(res, nonce, 'no-store');
         res.status(404).send(renderNotFoundHtml(nonce));
         return;
       }
+      applySecurityHeaders(
+        res,
+        nonce,
+        'public, max-age=60, stale-while-revalidate=120',
+      );
       res.status(200).send(renderLegalDetailHtml(nonce, policy));
     } catch {
-      res.status(503).send(renderNotFoundHtml(nonce));
+      applySecurityHeaders(res, nonce, 'no-store');
+      res.status(503).send(renderUnavailableHtml(nonce));
     }
   };
 
   expressApp.get(['/legal', '/legal/'], async (req: Request, res: Response) => {
     if (!checkRateLimit(req, res)) return;
     const nonce = randomBytes(16).toString('base64');
-    applySecurityHeaders(res, nonce);
     try {
       const list = await policies.listPublic();
+      applySecurityHeaders(
+        res,
+        nonce,
+        'public, max-age=60, stale-while-revalidate=120',
+      );
       res.status(200).send(renderLegalIndexHtml(nonce, list));
     } catch {
-      res.status(503).send(renderNotFoundHtml(nonce));
+      applySecurityHeaders(res, nonce, 'no-store');
+      res.status(503).send(renderUnavailableHtml(nonce));
     }
   });
 

@@ -34,6 +34,9 @@ import type { CatalogKind, Dashboard, Profile, User } from './lib/models';
 import { today } from './lib/format';
 import { Auth } from './features/auth';
 import { ActivationNotice } from './features/home';
+import { RestaurantAnalyticsScreen } from './features/analytics';
+import { Orders } from './features/orders';
+import { Account, RestaurantProfile } from './features/settings';
 import { Failure, Loading, Notice } from './components/ui';
 import { Presence } from './components/presence';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
@@ -42,23 +45,10 @@ import brandIconWebp from '@akeela/brand/icon.webp';
 import { useSessionRestore } from '@akeela/portal/use-session-restore';
 import { ArabicFields } from '@akeela/portal/arabic-fields';
 
-const RestaurantAnalyticsScreen = lazy(() =>
-  import('./features/analytics').then((m) => ({
-    default: m.RestaurantAnalyticsScreen,
-  })),
-);
-const Catalog = lazy(() =>
-  import('./features/catalog').then((m) => ({ default: m.Catalog })),
-);
-const Orders = lazy(() =>
-  import('./features/orders').then((m) => ({ default: m.Orders })),
-);
-const RestaurantProfile = lazy(() =>
-  import('./features/settings').then((m) => ({ default: m.RestaurantProfile })),
-);
-const Account = lazy(() =>
-  import('./features/settings').then((m) => ({ default: m.Account })),
-);
+const loadCatalog = () =>
+  import('./features/catalog').then((m) => ({ default: m.Catalog }));
+const Catalog = lazy(loadCatalog);
+const CATALOG_ROUTES = new Set(['categories', 'products', 'addons', 'offers']);
 
 const navigation = [
   { key: 'analytics', label: 'التحليلات', icon: BarChart3 },
@@ -125,12 +115,35 @@ function Workspace() {
     () => window.matchMedia('(max-width: 960px)').matches,
   );
   const [user, setUser] = useState<User | null>(null);
-  const { restoring, restoreError, retryRestore } = useSessionRestore(
-    api,
-    setUser,
-  );
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const applyUser = useCallback((account: User | null) => {
+    setUser(account);
+    const raw = account?.profile as Partial<Profile> | null | undefined;
+    if (
+      raw &&
+      typeof raw.rest_id === 'string' &&
+      typeof raw.activation_status === 'string'
+    ) {
+      const seeded = raw as Profile;
+      setProfile((prev) => prev ?? seeded);
+      setDashboard(
+        (prev) =>
+          prev ?? {
+            rest_id: seeded.rest_id,
+            rest_title: seeded.rest_title,
+            activation_status: seeded.activation_status,
+            is_active: seeded.is_active,
+            can_manage: seeded.activation_status === 'Active',
+            message: '',
+          },
+      );
+    }
+  }, []);
+  const { restoring, restoreError, retryRestore } = useSessionRestore(
+    api,
+    applyUser,
+  );
   const [route, setRoute] = useState(currentRoute);
   const [mobile, setMobile] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -296,19 +309,43 @@ function Workspace() {
     if (!authenticated || !dashboard?.can_manage) return;
     let active = true;
     let stop: (() => void) | undefined;
-    void import('@akeela/portal/realtime').then(({ watchOrders }) => {
-      if (!active) return;
-      stop = watchOrders({
-        baseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
-        getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
-        changed: () => window.dispatchEvent(new Event('akeela:orders-changed')),
-        status: setRealtimeStatus,
+    void import('@akeela/portal/realtime')
+      .then(({ watchOrders }) => {
+        if (!active) return;
+        stop = watchOrders({
+          baseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
+          getToken: (forceRefresh) => api.tokenForRealtime(forceRefresh),
+          changed: () =>
+            window.dispatchEvent(new Event('akeela:orders-changed')),
+          status: setRealtimeStatus,
+        });
+      })
+      .catch(() => {
+        if (active) setRealtimeStatus('offline');
       });
-    });
     return () => {
       active = false;
       stop?.();
     };
+  }, [authenticated, dashboard?.can_manage]);
+  useEffect(() => {
+    if (!authenticated || !dashboard?.can_manage) return;
+    const win = window as Window & {
+      requestIdleCallback?: (
+        cb: () => void,
+        opts?: { timeout: number },
+      ) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const prefetch = () => {
+      void loadCatalog();
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 1200);
+    return () => window.clearTimeout(timer);
   }, [authenticated, dashboard?.can_manage]);
   useEffect(() => {
     if (authenticated) void refreshStatus(false);
@@ -374,7 +411,7 @@ function Workspace() {
           sessionGeneration.current++;
           lastStatusRefreshAt.current = 0;
           setAuthNotice('');
-          setUser(account);
+          applyUser(account);
           navigate('analytics');
         }}
       />
@@ -383,7 +420,7 @@ function Workspace() {
   const locked = !manageable && !['profile', 'account'].includes(route);
   const body =
     !dashboard || !profile ? (
-      busy ? (
+      busy || !error ? (
         <Loading />
       ) : (
         <Failure
@@ -401,7 +438,10 @@ function Workspace() {
       <RestaurantAnalyticsScreen
         profile={profile}
         navigate={navigate}
-        onProfileChanged={forceRefreshStatus}
+        onProfileChanged={(updated) => {
+          if (updated) setProfile(updated);
+          else forceRefreshStatus();
+        }}
       />
     ) : route === 'orders' ? (
       <Orders
@@ -409,7 +449,13 @@ function Workspace() {
         onInitialStatusConsumed={consumeOrdersStatus}
       />
     ) : route === 'profile' ? (
-      <RestaurantProfile canManage={manageable} onSaved={forceRefreshStatus} />
+      <RestaurantProfile
+        canManage={manageable}
+        onSaved={(updated) => {
+          if (updated) setProfile(updated);
+          else forceRefreshStatus();
+        }}
+      />
     ) : route === 'account' ? (
       <Account
         user={user}
@@ -526,6 +572,16 @@ function Workspace() {
                 !['analytics', 'profile', 'account'].includes(item.key)
               }
               onClick={() => navigate(item.key)}
+              onMouseEnter={
+                CATALOG_ROUTES.has(item.key)
+                  ? () => void loadCatalog()
+                  : undefined
+              }
+              onFocus={
+                CATALOG_ROUTES.has(item.key)
+                  ? () => void loadCatalog()
+                  : undefined
+              }
             >
               <item.icon size={25} strokeWidth={1.7} aria-hidden="true" />
               <span className="nav-label">{item.label}</span>

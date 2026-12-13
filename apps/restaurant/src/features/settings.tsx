@@ -32,7 +32,7 @@ export function RestaurantProfile({
   onSaved,
 }: {
   canManage: boolean;
-  onSaved: () => void;
+  onSaved: (updated?: Profile) => void;
 }) {
   const resource = useResource<Profile>('/restaurant/profile');
   const [savedNotice, setSavedNotice] = useState('');
@@ -59,7 +59,7 @@ export function RestaurantProfile({
     setToggleError(null);
     setSavedNotice('');
     try {
-      await api.request('/restaurant/profile', {
+      const res = await api.request<Profile>('/restaurant/profile', {
         method: 'PATCH',
         body: { is_active: nextActive },
       });
@@ -69,7 +69,7 @@ export function RestaurantProfile({
           : 'تم إغلاق استقبال الطلبات الجديدة. تظل الطلبات القائمة متاحة للمتابعة.',
       );
       resource.reload();
-      onSaved();
+      onSaved(res.data);
     } catch (cause) {
       setToggleError(cause);
     } finally {
@@ -105,9 +105,9 @@ export function RestaurantProfile({
             message={savedNotice}
             externalError={toggleError}
             onMessage={setSavedNotice}
-            onSaved={() => {
+            onSaved={(updated) => {
               resource.reload();
-              onSaved();
+              onSaved(updated);
             }}
           />
         )
@@ -128,7 +128,7 @@ function ProfileForm({
   message: string;
   externalError?: unknown;
   onMessage: (value: string) => void;
-  onSaved: () => void;
+  onSaved: (updated?: Profile) => void;
 }) {
   const [title, setTitle] = useState(profile.rest_title);
   const [address, setAddress] = useState(profile.rest_address);
@@ -183,7 +183,7 @@ function ProfileForm({
       const normalizedClose = normalizeClock(closesAt);
       if (normalizedOpen === normalizedClose)
         throw new Error('وقت الفتح والإغلاق يجب أن يختلفا.');
-      await api.request('/restaurant/profile', {
+      const patched = await api.request<Profile>('/restaurant/profile', {
         method: 'PATCH',
         body: {
           rest_title: title.trim(),
@@ -195,26 +195,31 @@ function ProfileForm({
           rest_description: description.trim() || null,
         },
       });
+      let latestProfile: Profile | undefined = patched.data;
       if (file) {
         setUploading(true);
         const data = new FormData();
         data.append('file', file);
         try {
-          await api.request('/restaurant/profile/image', {
-            method: 'PUT',
-            body: data,
-          });
+          const uploaded = await api.request<Profile>(
+            '/restaurant/profile/image',
+            {
+              method: 'PUT',
+              body: data,
+            },
+          );
+          latestProfile = uploaded.data ?? latestProfile;
           setFile(null);
         } catch (cause) {
           onMessage(
             'تم حفظ بيانات المطعم، لكن تعذّر رفع الصورة. حاول رفعها مجددًا.',
           );
-          onSaved();
+          onSaved(latestProfile);
           throw cause;
         }
       }
       onMessage('تم حفظ بيانات المطعم.');
-      onSaved();
+      onSaved(latestProfile);
     } catch (cause) {
       setError(cause);
     } finally {

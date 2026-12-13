@@ -79,11 +79,8 @@ export class SupportService {
     if (actor.role !== 'Admin') {
       throw new ApiError(403, 'FORBIDDEN', 'Admin access required.');
     }
-    const account = await this.users.byId(
-      actor.userId,
-      manager,
-      lock ? 'share' : false,
-    );
+    if (!lock) return;
+    const account = await this.users.byId(actor.userId, manager, 'share');
     if (
       !account ||
       account.role !== 'Admin' ||
@@ -235,6 +232,9 @@ export class SupportService {
 
     const updated = await this.db.transaction(async (manager) => {
       await this.assertActiveAdmin(actor, manager, true);
+      if (input.display_order !== undefined) {
+        await manager.query('SELECT pg_advisory_xact_lock($1)', [71042002]);
+      }
       const repo = manager.getRepository(SupportPhone);
 
       const row = await repo
@@ -294,6 +294,7 @@ export class SupportService {
   ): Promise<{ phone_id: string; deleted: boolean }> {
     const result = await this.db.transaction(async (manager) => {
       await this.assertActiveAdmin(actor, manager, true);
+      await manager.query('SELECT pg_advisory_xact_lock($1)', [71042002]);
       const repo = manager.getRepository(SupportPhone);
 
       const row = await repo

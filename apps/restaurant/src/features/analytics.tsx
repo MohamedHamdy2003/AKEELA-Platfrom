@@ -105,7 +105,7 @@ export function RestaurantAnalyticsScreen({
 }: {
   profile: Profile;
   navigate: (route: string, filter?: string) => void;
-  onProfileChanged: () => void;
+  onProfileChanged: (updated?: Profile) => void;
 }) {
   const [range, setRange] = useState<AnalyticsRange>('30d');
   const [itemsTab, setItemsTab] = useState<'top' | 'slow'>('top');
@@ -118,14 +118,15 @@ export function RestaurantAnalyticsScreen({
     setUpdatingService(true);
     setServiceError(null);
     try {
-      await api.request('/restaurant/profile', {
+      const res = await api.request<Profile>('/restaurant/profile', {
         method: 'PATCH',
         body: { is_active: nextActive },
       });
+      onProfileChanged(res.data);
     } catch (cause) {
       setServiceError(cause);
-    } finally {
       onProfileChanged();
+    } finally {
       setUpdatingService(false);
     }
   }

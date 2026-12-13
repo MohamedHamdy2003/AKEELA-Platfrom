@@ -98,6 +98,7 @@ All API paths below omit `/api/v1`. Configure the full API base URL; the API dom
 | GET    | `/restaurant/offers`                               | List offers, including inactive/expired ones.                                            |
 | POST   | `/restaurant/offers`                               | Create an offer.                                                                         |
 | PATCH  | `/restaurant/offers/{offer_id}`                    | Save offer edits.                                                                        |
+| DELETE | `/restaurant/offers/{offer_id}`                    | Permanently delete an offer while preserving historical orders.                          |
 | PUT    | `/restaurant/offers/{offer_id}/image`              | Upload its image after creation.                                                         |
 
 - Category titles are unique within the restaurant. Display order is contiguous `1..N` per restaurant (auto-assigned on creation, swapped atomically on edit, compacted on empty-category deletion).

@@ -42,6 +42,16 @@ export class DeliveryAnalyticsService {
     if (actor.role !== 'Delivery_Company') {
       throw new ApiError(403, 'FORBIDDEN', 'Delivery_Company access required.');
     }
+    if (actor.companyId) {
+      if (!actor.companyIsActive) {
+        throw new ApiError(
+          403,
+          'DELIVERY_COMPANY_INACTIVE',
+          'Delivery company service is not active.',
+        );
+      }
+      return actor.companyId;
+    }
     const account = await this.users.byId(actor.userId);
     if (
       !account ||

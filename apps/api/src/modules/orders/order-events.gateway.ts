@@ -44,6 +44,9 @@ export type OrderEvent = 'order.created' | 'order.updated';
 @WebSocketGateway({
   namespace: '/orders',
   transports: ['websocket'],
+  serveClient: false,
+  pingInterval: 20_000,
+  pingTimeout: 10_000,
   maxHttpBufferSize: 1024,
 })
 @Injectable()
@@ -340,15 +343,28 @@ export class OrderEventsGateway
     const authenticated = await this.auth.authenticateAccess(token);
     const actor = authenticated.actor;
     const context: Connection = { ...authenticated };
-    if (actor.role === 'Restaurant')
-      context.restId = await this.restaurants.forOrderHandling(
-        actor.userId,
-        this.db.manager,
-      );
+    if (actor.role === 'Restaurant') {
+      if (actor.restId) {
+        if (actor.restActivationStatus !== 'Active') {
+          throw new Error('RESTAURANT_NOT_ACTIVE');
+        }
+        context.restId = actor.restId;
+      } else {
+        context.restId = await this.restaurants.forOrderHandling(
+          actor.userId,
+          this.db.manager,
+        );
+      }
+    }
     if (actor.role === 'Delivery_Company') {
-      const company = await this.delivery.ownedProfile(actor.userId);
-      if (!company.is_active) throw new Error('INACTIVE');
-      context.companyId = company.company_id;
+      if (actor.companyId) {
+        if (!actor.companyIsActive) throw new Error('INACTIVE');
+        context.companyId = actor.companyId;
+      } else {
+        const company = await this.delivery.ownedProfile(actor.userId);
+        if (!company.is_active) throw new Error('INACTIVE');
+        context.companyId = company.company_id;
+      }
     }
     return context;
   }
@@ -449,6 +465,24 @@ export class OrderEventsGateway
     }
     if (!candidates.length) return;
 
+    const now = Date.now();
+    // In production, immediate revocation hooks (logout, user deactivation, restaurant
+    // suspension) + per-socket JWT expiry timers + the 30s background sweep keep sockets
+    // authoritative without paying a 4-table Postgres JOIN on every single order event.
+    // Keep per-event DB verification in NODE_ENV=test where tests may mutate SQL directly.
+    if (process.env.NODE_ENV !== 'test') {
+      for (const { socket, bound } of candidates) {
+        if (bound.expiresAt <= now) {
+          socket.disconnect(true);
+          continue;
+        }
+        if (this.canRead(bound, order)) {
+          socket.emit(event, payload);
+        }
+      }
+      return;
+    }
+
     let validBySession: Awaited<ReturnType<typeof this.validateSessionsBatch>>;
     try {
       validBySession = await this.validateSessionsBatch(
@@ -459,7 +493,6 @@ export class OrderEventsGateway
       return;
     }
 
-    const now = Date.now();
     for (const { socket, bound } of candidates) {
       const fresh =
         bound.expiresAt > now

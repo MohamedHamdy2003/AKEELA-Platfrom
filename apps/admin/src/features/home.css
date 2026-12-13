@@ -166,26 +166,26 @@
   box-shadow: var(--shadow-panel);
   text-align: right;
   min-width: 0;
-  animation: admCardIn 380ms var(--ease-out) backwards;
+  animation: admCardIn 180ms var(--ease-out) backwards;
   transition:
     border-color 180ms var(--ease-out),
     transform 180ms var(--ease-out),
     box-shadow 180ms var(--ease-out);
 }
 .adm-kpi:nth-child(2) {
-  animation-delay: 35ms;
+  animation-delay: 15ms;
 }
 .adm-kpi:nth-child(3) {
-  animation-delay: 70ms;
+  animation-delay: 30ms;
 }
 .adm-kpi:nth-child(4) {
-  animation-delay: 105ms;
+  animation-delay: 45ms;
 }
 .adm-kpi:nth-child(5) {
-  animation-delay: 140ms;
+  animation-delay: 60ms;
 }
 .adm-kpi:nth-child(6) {
-  animation-delay: 175ms;
+  animation-delay: 75ms;
 }
 @keyframes admCardIn {
   from {
@@ -323,7 +323,7 @@ button.adm-kpi:hover {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-  animation: admCardIn 420ms var(--ease-out) 90ms backwards;
+  animation: admCardIn 180ms var(--ease-out) 35ms backwards;
 }
 .adm-card-head {
   display: flex;

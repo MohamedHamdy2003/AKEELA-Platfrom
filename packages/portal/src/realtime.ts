@@ -14,8 +14,56 @@ export function watchOrders(options: {
   let terminalError = false;
   let forceRefreshNext = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let burstTimer: ReturnType<typeof setTimeout> | undefined;
+  let fallbackPoll: ReturnType<typeof setInterval> | undefined;
   let failures = 0;
   let hasConnectedOnce = false;
+
+  const notifyChanged = () => {
+    if (stopped) return;
+    if (burstTimer) clearTimeout(burstTimer);
+    burstTimer = setTimeout(() => {
+      burstTimer = undefined;
+      if (!stopped) options.changed();
+    }, 200);
+  };
+
+  const stopFallbackPoll = () => {
+    if (fallbackPoll) {
+      clearInterval(fallbackPoll);
+      fallbackPoll = undefined;
+    }
+  };
+
+  const startFallbackPoll = () => {
+    if (fallbackPoll || stopped || terminalError) return;
+    fallbackPoll = setInterval(() => {
+      if (stopped || terminalError || socket.connected) {
+        stopFallbackPoll();
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      options.changed();
+    }, 30_000);
+  };
+
+  const scheduleReconnect = (delayMs: number, sync = false) => {
+    if (stopped || terminalError) return;
+    if (retry) clearTimeout(retry);
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (stopped || terminalError || socket.connected) return;
+      if (sync) options.changed();
+      options.status?.('connecting');
+      socket.connect();
+    }, delayMs);
+  };
+
   const socket = io(origin + '/orders', {
     transports: ['websocket'],
     autoConnect: false,
@@ -31,6 +79,7 @@ export function watchOrders(options: {
           if (stopped) return;
           if (!token) {
             terminalError = true;
+            stopFallbackPoll();
             options.status?.('offline');
             socket.disconnect();
             return;
@@ -38,31 +87,24 @@ export function watchOrders(options: {
           done({ token });
         })
         .catch(() => {
-          if (stopped) return;
-          terminalError = true;
+          // Transient network/5xx failure during refresh: stay recoverable instead of
+          // killing realtime permanently (allows backoff + online/visibility recovery).
+          if (stopped || terminalError) return;
           options.status?.('offline');
-          socket.disconnect();
+          startFallbackPoll();
+          failures = Math.min(failures + 1, 6);
+          const backoff = Math.min(30_000, 2000 * 2 ** (failures - 1));
+          scheduleReconnect(backoff, false);
         });
     },
   });
-
-  const scheduleReconnect = (delayMs: number, sync = false) => {
-    if (stopped || terminalError) return;
-    if (retry) clearTimeout(retry);
-    retry = setTimeout(() => {
-      retry = undefined;
-      if (stopped || terminalError || socket.connected) return;
-      if (sync) options.changed();
-      options.status?.('connecting');
-      socket.connect();
-    }, delayMs);
-  };
 
   socket.on('connect', () => {
     if (retry) {
       clearTimeout(retry);
       retry = undefined;
     }
+    stopFallbackPoll();
     failures = 0;
     forceRefreshNext = false;
     options.status?.('connected');
@@ -75,18 +117,21 @@ export function watchOrders(options: {
   });
 
   for (const event of ['order.created', 'order.updated']) {
-    socket.on(event, () => options.changed());
+    socket.on(event, () => notifyChanged());
   }
 
   socket.on('disconnect', (reason) => {
     if (stopped || terminalError) return;
     options.status?.('offline');
+    startFallbackPoll();
     if (reason === 'io server disconnect') {
       forceRefreshNext = true;
+      // Routine 15-min JWT expiry rotation reconnects immediately on first healthy disconnect.
+      const delay =
+        failures === 0 ? 150 : Math.min(30_000, 1500 * 2 ** (failures - 1));
       failures = Math.min(failures + 1, 6);
-      const backoff = Math.min(30_000, 1500 * 2 ** (failures - 1));
       // Resynchronize REST once on actual reconnect (connect handler), not on every failed retry.
-      scheduleReconnect(backoff, false);
+      scheduleReconnect(delay, false);
     }
   });
 
@@ -98,9 +143,11 @@ export function watchOrders(options: {
       err?.message === 'CONNECTION_LIMIT'
     ) {
       terminalError = true;
+      stopFallbackPoll();
       socket.disconnect();
       return;
     }
+    startFallbackPoll();
     if (err?.message === 'UNAUTHENTICATED') {
       forceRefreshNext = true;
     }
@@ -137,6 +184,8 @@ export function watchOrders(options: {
   return () => {
     stopped = true;
     if (retry) clearTimeout(retry);
+    if (burstTimer) clearTimeout(burstTimer);
+    stopFallbackPoll();
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', onNetworkReturn);
     }

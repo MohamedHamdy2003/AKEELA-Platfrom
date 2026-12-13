@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -38,9 +39,9 @@ export class RestaurantOffersController {
     @Query() query: ListOffersQuery,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const pagination = resolvePagination(query);
-    const { items, total } = await this.catalog.listOffers(profile.rest_id, {
+    const { items, total } = await this.catalog.listOffers(restId, {
       skip: pagination.skip,
       take: pagination.take,
     });
@@ -55,8 +56,8 @@ export class RestaurantOffersController {
   @Post()
   async create(@CurrentActor() actor: AuthActor, @Body() body: CreateOfferDto) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const offer = await this.catalog.createOffer(profile.rest_id, body);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const offer = await this.catalog.createOffer(restId, body);
     return reply(serializeOffer(offer), 'Offer created.');
   }
 
@@ -68,12 +69,20 @@ export class RestaurantOffersController {
     @Body() body: UpdateOfferDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const offer = await this.catalog.updateOffer(
-      profile.rest_id,
-      offerId,
-      body,
-    );
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    const offer = await this.catalog.updateOffer(restId, offerId, body);
     return reply(serializeOffer(offer), 'Offer updated.');
+  }
+
+  @Delete(':offer_id')
+  @HttpCode(200)
+  async remove(
+    @CurrentActor() actor: AuthActor,
+    @Param('offer_id') offerId: string,
+  ) {
+    this.assertRestaurant(actor);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    await this.catalog.deleteOffer(restId, offerId);
+    return reply(null, 'Offer deleted.');
   }
 }

@@ -39,10 +39,10 @@ export class RestaurantAddonsController {
     @Query() query: ListAddonsQuery,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const pagination = resolvePagination(query);
     const { items, total, linkedProductIds, linkedCategoryIds } =
-      await this.catalog.listAddons(profile.rest_id, {
+      await this.catalog.listAddons(restId, {
         scope: query.scope,
         unlinked: query.unlinked,
         skip: pagination.skip,
@@ -65,9 +65,9 @@ export class RestaurantAddonsController {
   @Post()
   async create(@CurrentActor() actor: AuthActor, @Body() body: CreateAddonDto) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const { addon, linkedProductIds, linkedCategoryIds } =
-      await this.catalog.createAddon(profile.rest_id, body);
+      await this.catalog.createAddon(restId, body);
     return reply(
       serializeAddon(addon, linkedProductIds, linkedCategoryIds),
       'Addon created.',
@@ -82,9 +82,9 @@ export class RestaurantAddonsController {
     @Body() body: UpdateAddonDto,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
     const { addon, linkedProductIds, linkedCategoryIds } =
-      await this.catalog.updateAddon(profile.rest_id, addonId, body);
+      await this.catalog.updateAddon(restId, addonId, body);
     return reply(
       serializeAddon(addon, linkedProductIds, linkedCategoryIds),
       'Addon updated.',
@@ -98,8 +98,8 @@ export class RestaurantAddonsController {
     @Param('addon_id') addonId: string,
   ) {
     this.assertRestaurant(actor);
-    const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    await this.catalog.deleteAddon(profile.rest_id, addonId);
+    const restId = await this.catalog.resolveActiveRestaurantId(actor);
+    await this.catalog.deleteAddon(restId, addonId);
     return reply(null, 'Addon deleted.');
   }
 }

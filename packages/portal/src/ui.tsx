@@ -417,17 +417,29 @@ export function useResource<T>(
   const [state, setState] = useState<{
       path: string | null;
       result: Envelope<T> | null;
-    }>({ path: null, result: null }),
+    }>(() => {
+      const cached = path ? api.readCached<T>(path) : null;
+      return cached ? { path, result: cached } : { path: null, result: null };
+    }),
     [error, setError] = useState<unknown>(null),
-    [loading, setLoading] = useState(() => Boolean(path)),
+    [loading, setLoading] = useState(() =>
+      Boolean(path && !api.readCached<T>(path)),
+    ),
     [tick, setTick] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
-    setLoading(Boolean(path));
     if (!path) {
       setState({ path: null, result: null });
+      setLoading(false);
       return () => controller.abort();
+    }
+    const cached = api.readCached<T>(path);
+    if (cached) {
+      setState({ path, result: cached });
+      setLoading(false);
+    } else {
+      setLoading(true);
     }
     void api
       .request<T>(path, { signal: controller.signal })
@@ -442,8 +454,10 @@ export function useResource<T>(
       });
     return () => controller.abort();
   }, [api, path, revision, tick]);
-  const result = state.path === path ? state.result : null;
-  const isLoading = loading || (Boolean(path) && state.path !== path && !error);
+  const cachedNow = path ? api.readCached<T>(path) : null;
+  const result = state.path === path ? state.result : cachedNow;
+  const isLoading =
+    loading || (Boolean(path) && !result && state.path !== path && !error);
   return {
     result,
     error,
@@ -633,6 +647,7 @@ export function Shell({
   navigation,
   route,
   navigate,
+  onPrefetch,
   status,
   logout,
   forceLocalLogout,
@@ -645,6 +660,7 @@ export function Shell({
   navigation: Array<[string, string]>;
   route: string;
   navigate: (key: string) => void;
+  onPrefetch?: (key: string) => void;
   status: string;
   logout: () => Promise<void>;
   forceLocalLogout?: () => void;
@@ -815,6 +831,8 @@ export function Shell({
                   navigate(key);
                   setDrawer(false);
                 }}
+                onMouseEnter={onPrefetch ? () => onPrefetch(key) : undefined}
+                onFocus={onPrefetch ? () => onPrefetch(key) : undefined}
               >
                 <Icon size={19} aria-hidden="true" />
                 <span className="nav-label">{label}</span>
@@ -984,45 +1002,57 @@ export function AuthPage({
     const timer = setTimeout(() => setCooldown((value) => value - 1), 1000);
     return () => clearTimeout(timer);
   }, [cooldown]);
+  const switchMode = (next: 'login' | 'verify' | 'forgot' | 'reset') => {
+    setMode(next);
+    setError(null);
+    setNotice('');
+    setOtp('');
+    setShowPassword(false);
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const trimmedEmail = email.trim();
+    if (trimmedEmail !== email) setEmail(trimmedEmail);
     setBusy(true);
     setError(null);
     setNotice('');
     try {
       if (mode === 'login') {
-        login(await api.login(email, password));
+        login(await api.login(trimmedEmail, password));
         return;
       }
       if (mode === 'verify') {
         await api.request('/auth/verify-email', {
           method: 'POST',
           public: true,
-          body: { email, otp },
+          body: { email: trimmedEmail, otp },
         });
         setMode('login');
         setOtp('');
+        setShowPassword(false);
         setNotice('تم تأكيد البريد. سجّل الدخول للمتابعة.');
       }
       if (mode === 'forgot') {
         await api.request('/auth/forgot-password', {
           method: 'POST',
           public: true,
-          body: { email },
+          body: { email: trimmedEmail },
         });
         setMode('reset');
+        setOtp('');
         setNotice('إذا كان الحساب مؤهلًا فقد أُرسل رمز إلى البريد الإلكتروني.');
       }
       if (mode === 'reset') {
         await api.request('/auth/reset-password', {
           method: 'POST',
           public: true,
-          body: { email, otp, new_password: newPassword },
+          body: { email: trimmedEmail, otp, new_password: newPassword },
         });
         setMode('login');
         setPassword('');
         setNewPassword('');
         setOtp('');
+        setShowPassword(false);
         setNotice('تم تغيير كلمة المرور. سجّل الدخول من جديد.');
       }
     } catch (cause) {
@@ -1186,22 +1216,10 @@ export function AuthPage({
           </form>
           {mode === 'login' ? (
             <div className="auth-links">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('forgot');
-                  setError(null);
-                }}
-              >
+              <button type="button" onClick={() => switchMode('forgot')}>
                 نسيت كلمة المرور؟
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('verify');
-                  setError(null);
-                }}
-              >
+              <button type="button" onClick={() => switchMode('verify')}>
                 تأكيد البريد
               </button>
             </div>
@@ -1210,25 +1228,29 @@ export function AuthPage({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
+                onClick={() => switchMode('login')}
               >
                 العودة لتسجيل الدخول
               </button>
-              {mode === 'verify' && (
+              {(mode === 'verify' || mode === 'reset') && (
                 <button
                   type="button"
-                  disabled={busy || cooldown > 0 || !email}
+                  disabled={busy || cooldown > 0 || !email.trim()}
                   onClick={() => {
+                    const trimmedEmail = email.trim();
                     setBusy(true);
+                    setError(null);
                     void api
-                      .request('/auth/resend-verification', {
-                        method: 'POST',
-                        public: true,
-                        body: { email },
-                      })
+                      .request(
+                        mode === 'verify'
+                          ? '/auth/resend-verification'
+                          : '/auth/forgot-password',
+                        {
+                          method: 'POST',
+                          public: true,
+                          body: { email: trimmedEmail },
+                        },
+                      )
                       .then(() => {
                         setCooldown(60);
                         setNotice('إذا كان الحساب مؤهلًا فقد أُرسل رمز جديد.');

@@ -9,6 +9,8 @@ import {
   CreatePolicySectionDto,
   ListPublicPoliciesQuery,
   POLICY_SLUG_PATTERN,
+  UpdatePolicyDto,
+  UpdatePolicySectionDto,
 } from '../src/modules/policies/policies.dto';
 import {
   renderLegalDetailHtml,
@@ -112,6 +114,22 @@ test('Policies DTOs enforce strict slug format, lengths, and boolean query parsi
     include_sections: 'yes',
   });
   assert.equal((await validate(invalidQuery)).length, 2);
+
+  const nullUpdatePolicy = plainToInstance(UpdatePolicyDto, {
+    title: null,
+    display_order: null,
+    is_active: null,
+  });
+  const nullPolicyErrs = await validate(nullUpdatePolicy);
+  assert.equal(nullPolicyErrs.length, 3);
+
+  const nullUpdateSection = plainToInstance(UpdatePolicySectionDto, {
+    title: null,
+    content: null,
+    display_order: null,
+  });
+  const nullSectionErrs = await validate(nullUpdateSection);
+  assert.equal(nullSectionErrs.length, 3);
 });
 
 test('Public legal HTML renderers escape XSS, format bullet lists, and include store callouts', () => {

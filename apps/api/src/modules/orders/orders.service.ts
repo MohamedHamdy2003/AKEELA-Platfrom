@@ -211,6 +211,33 @@ export class OrdersService {
   private async scope(actor: AuthActor, m: EntityManager, lock = false) {
     if (!['Restaurant', 'Delivery_Company', 'Admin'].includes(actor.role))
       throw new ApiError(403, 'FORBIDDEN', 'Order management access required.');
+    // On read paths (!lock), AccessGuard has already validated the active, verified,
+    // non-deleted user and joined its restaurant/delivery profile in a single query.
+    if (!lock) {
+      if (actor.role === 'Admin') {
+        return { restId: null, companyId: null };
+      }
+      if (actor.role === 'Restaurant' && actor.restId) {
+        if (actor.restActivationStatus !== 'Active') {
+          throw new ApiError(
+            403,
+            'RESTAURANT_NOT_ACTIVE',
+            'Restaurant management is not active.',
+          );
+        }
+        return { restId: actor.restId, companyId: null };
+      }
+      if (actor.role === 'Delivery_Company' && actor.companyId) {
+        if (!actor.companyIsActive) {
+          throw new ApiError(
+            403,
+            'DELIVERY_COMPANY_INACTIVE',
+            'Delivery company service is not active.',
+          );
+        }
+        return { restId: null, companyId: actor.companyId };
+      }
+    }
     // Use FOR SHARE ('share') instead of FOR UPDATE for read-only authority checks
     // so concurrent transitions on distinct orders are not serialized globally on one user/restaurant row.
     const account = await this.users.byId(

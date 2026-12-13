@@ -17,6 +17,8 @@ FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production
 ENV TZ=Africa/Cairo
 ENV IMAGE_STORAGE_PATH=/app/storage/images
+ENV MALLOC_ARENA_MAX=2
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=build /app/apps/api/dist ./apps/api/dist
@@ -27,5 +29,5 @@ RUN mkdir -p /app/storage/images && chown -R node:node /app/storage
 WORKDIR /app/apps/api
 USER node
 EXPOSE 3000
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 CMD node -e "fetch('http://127.0.0.1:3000/api/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=3 CMD curl -fsS --max-time 3 http://127.0.0.1:3000/api/v1/health/live > /dev/null
 CMD ["node", "dist/main.js"]

@@ -13,6 +13,7 @@ import {
   Matches,
   Max,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { POLICY_CATEGORIES, PolicyCategory } from './entities/policy.entity';
@@ -247,7 +248,7 @@ export class UpdatePolicyDto {
     description: 'Updated policy group category.',
     example: 'operational',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsIn(POLICY_CATEGORIES, {
     message: 'category must be legal or operational.',
   })
@@ -260,7 +261,7 @@ export class UpdatePolicyDto {
     maxLength: 150,
     example: 'سياسة التوصيل المحدّثة',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(trim)
   @IsString({ message: 'Enter the policy title as text.' })
   @Length(2, 150, {
@@ -275,7 +276,7 @@ export class UpdatePolicyDto {
     maxLength: 500,
     example: 'توضّح نطاق التوصيل ورسومه ومسؤوليات الأطراف.',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(trim)
   @IsString({ message: 'Enter the policy summary as text.' })
   @Length(5, 500, {
@@ -290,7 +291,7 @@ export class UpdatePolicyDto {
     description: 'Updated 1-based position in the policy list.',
     example: 2,
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsInt({ message: 'display_order must be a whole number.' })
   @Min(1, { message: 'display_order must be at least 1.' })
   @Max(500, { message: 'display_order must be 500 or less.' })
@@ -302,7 +303,7 @@ export class UpdatePolicyDto {
       'Publish (true) or hide as draft (false). Mandatory store system policies remain active.',
     example: true,
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsBoolean({ message: 'is_active must be true or false.' })
   is_active?: boolean;
 }
@@ -317,7 +318,7 @@ export class UpdatePolicySectionDto {
     maxLength: 200,
     example: 'رسوم التوصيل والشفافية',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(trim)
   @IsString({ message: 'Enter the clause title as text.' })
   @Length(2, 200, {
@@ -333,7 +334,7 @@ export class UpdatePolicySectionDto {
     maxLength: 10000,
     example: 'تطبّق منصة أكيلة رسوم توصيل موحّدة قدرها 30.00 جنيه مصري (EGP).',
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(trim)
   @IsString({ message: 'Enter the clause content as text.' })
   @Length(10, 10000, {
@@ -348,7 +349,7 @@ export class UpdatePolicySectionDto {
     description: 'Updated 1-based position of the clause inside the policy.',
     example: 1,
   })
-  @IsOptional()
+  @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsInt({ message: 'display_order must be a whole number.' })
   @Min(1, { message: 'display_order must be at least 1.' })
   @Max(500, { message: 'display_order must be 500 or less.' })

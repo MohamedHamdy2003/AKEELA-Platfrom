@@ -221,57 +221,67 @@ export class CatalogSearchService {
       };
     }
 
-    return this.dataSource.transaction(async (manager) => {
-      await manager.query('SET TRANSACTION READ ONLY');
-      if (terms.useFuzzy) {
+    const runFuzzyBranch = <T>(
+      enabled: boolean,
+      empty: { items: T[]; total: number },
+      fn: (ctx: QueryContext) => Promise<{ items: T[]; total: number }>,
+    ): Promise<{ items: T[]; total: number }> => {
+      if (!enabled) return Promise.resolve(empty);
+      return this.dataSource.transaction(async (manager) => {
         await manager.query(
-          'SET LOCAL pg_trgm.word_similarity_threshold = 0.35',
+          'SET TRANSACTION READ ONLY; SET LOCAL pg_trgm.word_similarity_threshold = 0.35',
         );
-      }
+        return fn({
+          manager,
+          terms,
+          limit,
+          openOnly,
+          restId: options.restId,
+          cairoTime,
+          now,
+        });
+      });
+    };
 
-      const ctx: QueryContext = {
-        manager,
-        terms,
-        limit,
-        openOnly,
-        restId: options.restId,
-        cairoTime,
-        now,
-      };
+    const [restaurantsRes, productsRes, offersRes, categoriesRes] =
+      await Promise.all([
+        runFuzzyBranch(
+          runAll || type === 'restaurants',
+          { items: [] as SearchRestaurantResult[], total: 0 },
+          (ctx) => this.searchRestaurants(ctx),
+        ),
+        runFuzzyBranch(
+          runAll || type === 'products',
+          { items: [] as SearchProductResult[], total: 0 },
+          (ctx) => this.searchProducts(ctx),
+        ),
+        runFuzzyBranch(
+          runAll || type === 'offers',
+          { items: [] as SearchOfferResult[], total: 0 },
+          (ctx) => this.searchOffers(ctx),
+        ),
+        runFuzzyBranch(
+          runAll || type === 'categories',
+          { items: [] as SearchCategoryResult[], total: 0 },
+          (ctx) => this.searchCategories(ctx),
+        ),
+      ]);
 
-      const restaurantsRes =
-        runAll || type === 'restaurants'
-          ? await this.searchRestaurants(ctx)
-          : { items: [] as SearchRestaurantResult[], total: 0 };
-      const productsRes =
-        runAll || type === 'products'
-          ? await this.searchProducts(ctx)
-          : { items: [] as SearchProductResult[], total: 0 };
-      const offersRes =
-        runAll || type === 'offers'
-          ? await this.searchOffers(ctx)
-          : { items: [] as SearchOfferResult[], total: 0 };
-      const categoriesRes =
-        runAll || type === 'categories'
-          ? await this.searchCategories(ctx)
-          : { items: [] as SearchCategoryResult[], total: 0 };
-
-      return {
-        query: terms.raw,
-        normalized_query: terms.normalized,
-        type,
-        counts: {
-          restaurants: restaurantsRes.total,
-          products: productsRes.total,
-          offers: offersRes.total,
-          categories: categoriesRes.total,
-        },
-        restaurants: restaurantsRes.items,
-        products: productsRes.items,
-        offers: offersRes.items,
-        categories: categoriesRes.items,
-      };
-    });
+    return {
+      query: terms.raw,
+      normalized_query: terms.normalized,
+      type,
+      counts: {
+        restaurants: restaurantsRes.total,
+        products: productsRes.total,
+        offers: offersRes.total,
+        categories: categoriesRes.total,
+      },
+      restaurants: restaurantsRes.items,
+      products: productsRes.items,
+      offers: offersRes.items,
+      categories: categoriesRes.items,
+    };
   }
 
   private async searchProducts(

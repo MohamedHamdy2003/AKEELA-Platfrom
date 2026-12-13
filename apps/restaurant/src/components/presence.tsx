@@ -3,6 +3,7 @@ import {
   Fragment,
   useContext,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -20,19 +21,23 @@ export function Presence({
   duration?: '--motion-dialog' | '--motion-feedback';
 }) {
   const present = Boolean(children);
-  const [retained, setRetained] = useState(children);
+  const latestRef = useRef<ReactNode>(children);
+  if (present) latestRef.current = children;
+  const [retained, setRetained] = useState<ReactNode>(null);
   const [appearance, setAppearance] = useState({ present, generation: 0 });
   if (present !== appearance.present) {
     setAppearance({
       present,
       generation: appearance.generation + (present ? 1 : 0),
     });
+    if (!present && latestRef.current) {
+      setRetained(latestRef.current);
+    } else if (present && retained !== null) {
+      setRetained(null);
+    }
   }
   useLayoutEffect(() => {
-    if (present) {
-      setRetained(children);
-      return;
-    }
+    if (present || !retained) return;
     const value = Number.parseFloat(
       getComputedStyle(document.documentElement).getPropertyValue(duration),
     );
@@ -41,9 +46,12 @@ export function Presence({
       : Number.isFinite(value)
         ? value
         : 240;
-    const timer = window.setTimeout(() => setRetained(null), delay);
+    const timer = window.setTimeout(() => {
+      latestRef.current = null;
+      setRetained(null);
+    }, delay);
     return () => window.clearTimeout(timer);
-  }, [children, present, duration]);
+  }, [present, retained, duration]);
   return (
     <ExitContext.Provider value={!present}>
       <div

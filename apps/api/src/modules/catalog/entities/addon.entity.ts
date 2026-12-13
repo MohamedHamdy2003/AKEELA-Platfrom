@@ -19,6 +19,7 @@ export type AddonScope = 'all' | 'categories' | 'products';
   'scope',
   'addon_id',
 ])
+@Index('ix_addons_rest_scope_id', ['rest_id', 'scope', 'addon_id'])
 @ForeignKey('restaurant_profiles', ['rest_id'], ['rest_id'], {
   name: 'fk_addons_restaurant',
   onDelete: 'RESTRICT',

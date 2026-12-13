@@ -243,33 +243,39 @@ export class NotificationsService {
     tokens: DeviceToken[],
     payload: PushPayload,
     semaphore: Semaphore,
+    workerLimit: number,
   ): Promise<{ sent: number; failed: number; pruned: number }> {
     if (!tokens.length || !this.fcm.isConfigured) {
       return { sent: 0, failed: 0, pruned: 0 };
     }
     let sent = 0;
     let failed = 0;
+    let cursor = 0;
     const deadTokenIds: string[] = [];
 
+    const workerCount = Math.min(workerLimit, tokens.length);
     await Promise.all(
-      tokens.map((row) =>
-        semaphore.run(async () => {
-          const result = await this.fcm.send({
-            token: row.fcm_token,
-            title: payload.title,
-            body: payload.body,
-            data: payload.data,
-          });
-          if (result.ok) {
-            sent += 1;
-          } else {
-            failed += 1;
-            if (result.unregister) {
-              deadTokenIds.push(row.token_id);
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < tokens.length) {
+          const row = tokens[cursor++]!;
+          await semaphore.run(async () => {
+            const result = await this.fcm.send({
+              token: row.fcm_token,
+              title: payload.title,
+              body: payload.body,
+              data: payload.data,
+            });
+            if (result.ok) {
+              sent += 1;
+            } else {
+              failed += 1;
+              if (result.unregister) {
+                deadTokenIds.push(row.token_id);
+              }
             }
-          }
-        }),
-      ),
+          });
+        }
+      }),
     );
 
     if (deadTokenIds.length) {
@@ -283,6 +289,7 @@ export class NotificationsService {
     targetedUsers: number,
     payload: PushPayload,
     semaphore: Semaphore,
+    workerLimit = ORDER_SEND_CONCURRENCY,
   ): Promise<DispatchSummary> {
     if (!tokens.length || !this.fcm.isConfigured) {
       return {
@@ -299,6 +306,7 @@ export class NotificationsService {
       tokens,
       payload,
       semaphore,
+      workerLimit,
     );
 
     return {
@@ -407,6 +415,7 @@ export class NotificationsService {
         page,
         payload,
         this.broadcastSemaphore,
+        BROADCAST_SEND_CONCURRENCY,
       );
       sent += result.sent;
       failed += result.failed;

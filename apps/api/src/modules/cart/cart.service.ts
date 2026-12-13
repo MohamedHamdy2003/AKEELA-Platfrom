@@ -474,6 +474,32 @@ export class CartService {
       );
     }
   }
+  async removeCartItemsUsingOffer(
+    restId: string,
+    offerId: string,
+    m: EntityManager,
+  ): Promise<void> {
+    const affected = (await m.query(
+      `WITH deleted AS (
+         DELETE FROM cart_items ci
+         WHERE ci.rest_id = $1 AND ci.offer_id = $2
+         RETURNING ci.cart_id
+       )
+       SELECT DISTINCT cart_id FROM deleted`,
+      [restId, offerId],
+    )) as Array<{ cart_id: string }>;
+    const cartIds = affected.map((row) => row.cart_id).filter(Boolean);
+    if (cartIds.length) {
+      await m.query(
+        `DELETE FROM carts c
+         WHERE c.cart_id = ANY($1::bigint[])
+           AND NOT EXISTS (
+             SELECT 1 FROM cart_items ci WHERE ci.cart_id = c.cart_id
+           )`,
+        [cartIds],
+      );
+    }
+  }
   async clear(userId: string) {
     return this.transaction(userId, async (m) => {
       await this.clearInTransaction(userId, m);
