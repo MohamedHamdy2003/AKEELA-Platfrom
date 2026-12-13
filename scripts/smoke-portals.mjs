@@ -166,9 +166,11 @@ export async function smokePortals({ docker, port }) {
     await delivery
       .getByRole('button', { name: 'عرض التفاصيل', exact: true })
       .click();
+    await delivery.getByLabel('السائق', { exact: true }).click();
     await delivery
-      .getByLabel('السائق', { exact: true })
-      .selectOption({ label: 'Smoke Driver · +201000000006' });
+      .getByRole('listbox', { name: 'السائق' })
+      .getByRole('option', { name: /Smoke Driver/ })
+      .click();
     await delivery
       .getByRole('button', { name: 'إسناد السائق', exact: true })
       .click();
