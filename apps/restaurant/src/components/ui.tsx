@@ -6,7 +6,6 @@ import {
   useState,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
 } from 'react';
 import {
   ArrowLeft,
@@ -102,42 +101,6 @@ export function Field({
         </small>
       )}
     </div>
-  );
-}
-export function Select({
-  label,
-  hideLabel,
-  error,
-  hint,
-  children,
-  ...props
-}: SelectHTMLAttributes<HTMLSelectElement> & {
-  label: string;
-  hideLabel?: boolean;
-  error?: string;
-  hint?: string;
-}) {
-  const id = useId();
-  return (
-    <label className="field" htmlFor={id}>
-      <span id={id + '-label'} className={hideLabel ? 'sr-only' : undefined}>
-        {label}
-      </span>
-      <select
-        id={id}
-        {...props}
-        aria-labelledby={id + '-label'}
-        aria-invalid={!!error}
-        aria-describedby={error || hint ? id + '-hint' : undefined}
-      >
-        {children}
-      </select>
-      {(error || hint) && (
-        <small id={id + '-hint'} className={error ? 'field-error' : ''}>
-          {error || hint}
-        </small>
-      )}
-    </label>
   );
 }
 export function Check({

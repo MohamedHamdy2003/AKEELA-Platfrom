@@ -75,24 +75,57 @@ export async function setup(page: Page, activation = 'Active') {
     addon_id: string;
     addon_name: string;
     addon_price: string;
+    scope: 'all' | 'categories' | 'products';
     is_active: boolean;
   }> = [];
   let nextAddonId = 300;
+  const categoryAddons: Array<{
+    cat_id: string;
+    addon_id: string;
+  }> = [];
   const productAddons: Array<{
     prod_id: string;
     addon_id: string;
     is_active: boolean;
   }> = [];
+  const linkedCategoryIdsFor = (addonId: string) =>
+    categoryAddons.filter((l) => l.addon_id === addonId).map((l) => l.cat_id);
   const linkedProductIdsFor = (addonId: string) =>
     productAddons
       .filter((l) => l.addon_id === addonId && l.is_active)
       .map((l) => l.prod_id);
+  const normalizeCatalogText = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]+/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/ؤ/g, 'و')
+      .replace(/ئ/g, 'ي')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const hasDuplicateProductInCategory = (
+    catId: string | null,
+    prodName: string,
+    excludeProdId?: string,
+  ) => {
+    if (!catId) return false;
+    const normalized = normalizeCatalogText(prodName);
+    return products.some(
+      (p) =>
+        p.cat_id === catId &&
+        p.prod_id !== excludeProdId &&
+        normalizeCatalogText(p.prod_name) === normalized,
+    );
+  };
   const serializeCat = (c: (typeof categories)[number]) => ({
     ...c,
     product_count: products.filter((p) => p.cat_id === c.cat_id).length,
   });
   const serializeAddon = (a: (typeof addons)[number]) => ({
     ...a,
+    linked_category_ids: linkedCategoryIdsFor(a.addon_id),
     linked_product_ids: linkedProductIdsFor(a.addon_id),
   });
   await page.route('**/api/v1/**', async (route) => {
@@ -430,12 +463,17 @@ export async function setup(page: Page, activation = 'Active') {
     } else if (path === '/restaurant/products' && method === 'GET') {
       const catFilter = url.searchParams.get('cat_id');
       const unlinkedFilter = url.searchParams.get('unlinked');
+      const searchFilter = url.searchParams.get('search')?.trim().toLowerCase();
       let list = [...products];
       if (catFilter) list = list.filter((p) => p.cat_id === catFilter);
       if (unlinkedFilter === 'true')
         list = list.filter((p) => p.cat_id === null);
       if (unlinkedFilter === 'false')
         list = list.filter((p) => p.cat_id !== null);
+      if (searchFilter)
+        list = list.filter((p) =>
+          p.prod_name.toLowerCase().includes(searchFilter),
+        );
       data = list;
       meta = { page: 1, per_page: 20, total: list.length, last_page: 1 };
     } else if (path === '/restaurant/products' && method === 'POST') {
@@ -443,10 +481,30 @@ export async function setup(page: Page, activation = 'Active') {
         body.cat_id === null || body.cat_id === undefined || body.cat_id === ''
           ? null
           : String(body.cat_id);
+      const prodName = String(body.prod_name ?? '').trim();
+      if (hasDuplicateProductInCategory(catId, prodName)) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            success: false,
+            message:
+              'A product with this name already exists in this category.',
+            error: {
+              code: 'CONFLICT',
+              fields: {
+                prod_name: [
+                  'A product with this name already exists in this category.',
+                ],
+              },
+            },
+          },
+        });
+        return;
+      }
       const row = {
         prod_id: String(nextProdId++),
         cat_id: catId,
-        prod_name: String(body.prod_name ?? ''),
+        prod_name: prodName,
         prod_description:
           body.prod_description === undefined || body.prod_description === null
             ? null
@@ -472,6 +530,35 @@ export async function setup(page: Page, activation = 'Active') {
       const prodId = path.split('/').at(-1)!;
       const prod = products.find((p) => p.prod_id === prodId)!;
       const wasUnlinked = prod.cat_id === null;
+      const nextCatId =
+        'cat_id' in body
+          ? body.cat_id === null
+            ? null
+            : String(body.cat_id)
+          : prod.cat_id;
+      const nextProdName =
+        body.prod_name !== undefined
+          ? String(body.prod_name).trim()
+          : prod.prod_name;
+      if (hasDuplicateProductInCategory(nextCatId, nextProdName, prodId)) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            success: false,
+            message:
+              'A product with this name already exists in this category.',
+            error: {
+              code: 'CONFLICT',
+              fields: {
+                prod_name: [
+                  'A product with this name already exists in this category.',
+                ],
+              },
+            },
+          },
+        });
+        return;
+      }
       if ('cat_id' in body) {
         if (body.cat_id === null) {
           prod.cat_id = null;
@@ -482,7 +569,7 @@ export async function setup(page: Page, activation = 'Active') {
             prod.is_active = true;
         }
       }
-      if (body.prod_name !== undefined) prod.prod_name = String(body.prod_name);
+      if (body.prod_name !== undefined) prod.prod_name = nextProdName;
       if (body.prod_description !== undefined)
         prod.prod_description =
           body.prod_description === null ? null : String(body.prod_description);
@@ -549,22 +636,60 @@ export async function setup(page: Page, activation = 'Active') {
         addon: serializeAddon(addon),
       };
     } else if (path === '/restaurant/addons' && method === 'GET') {
+      const scopeFilter = url.searchParams.get('scope');
       const unlinkedFilter = url.searchParams.get('unlinked');
       let list = addons.map(serializeAddon);
+      if (scopeFilter) list = list.filter((a) => a.scope === scopeFilter);
       if (unlinkedFilter === 'true')
-        list = list.filter((a) => a.linked_product_ids.length === 0);
+        list = list.filter(
+          (a) =>
+            (a.scope === 'categories' && a.linked_category_ids.length === 0) ||
+            (a.scope === 'products' && a.linked_product_ids.length === 0),
+        );
       if (unlinkedFilter === 'false')
-        list = list.filter((a) => a.linked_product_ids.length > 0);
+        list = list.filter(
+          (a) =>
+            a.scope === 'all' ||
+            (a.scope === 'categories' && a.linked_category_ids.length > 0) ||
+            (a.scope === 'products' && a.linked_product_ids.length > 0),
+        );
       data = list;
       meta = { page: 1, per_page: 20, total: list.length, last_page: 1 };
     } else if (path === '/restaurant/addons' && method === 'POST') {
+      const scope = (body.scope ?? 'products') as
+        'all' | 'categories' | 'products';
+      const catIds =
+        scope === 'categories' && Array.isArray(body.category_ids)
+          ? [...new Set(body.category_ids.map(String))]
+          : [];
+      const prodIds =
+        scope === 'products' && Array.isArray(body.product_ids)
+          ? [...new Set(body.product_ids.map(String))]
+          : [];
+      const hasTargets =
+        scope === 'all' || catIds.length > 0 || prodIds.length > 0;
       const row = {
         addon_id: String(nextAddonId++),
         addon_name: String(body.addon_name ?? ''),
         addon_price: String(body.addon_price ?? '0.00'),
-        is_active: false,
+        scope,
+        is_active: hasTargets
+          ? body.is_active === undefined
+            ? true
+            : Boolean(body.is_active)
+          : false,
       };
       addons.push(row);
+      for (const cid of catIds) {
+        categoryAddons.push({ cat_id: cid, addon_id: row.addon_id });
+      }
+      for (const pid of prodIds) {
+        productAddons.push({
+          prod_id: pid,
+          addon_id: row.addon_id,
+          is_active: true,
+        });
+      }
       data = serializeAddon(row);
     } else if (/^\/restaurant\/addons\/\d+$/.test(path) && method === 'PATCH') {
       const addonId = path.split('/').at(-1)!;
@@ -573,8 +698,45 @@ export async function setup(page: Page, activation = 'Active') {
         addon.addon_name = String(body.addon_name);
       if (body.addon_price !== undefined)
         addon.addon_price = String(body.addon_price);
-      if (body.is_active !== undefined)
+      if (body.scope !== undefined) {
+        addon.scope = body.scope as 'all' | 'categories' | 'products';
+      }
+      if (body.scope !== undefined || body.category_ids !== undefined) {
+        for (let i = categoryAddons.length - 1; i >= 0; i--) {
+          if (categoryAddons[i]!.addon_id === addonId)
+            categoryAddons.splice(i, 1);
+        }
+        if (addon.scope === 'categories' && Array.isArray(body.category_ids)) {
+          for (const cid of [...new Set(body.category_ids.map(String))]) {
+            categoryAddons.push({ cat_id: cid, addon_id: addonId });
+          }
+        }
+      }
+      if (body.scope !== undefined || body.product_ids !== undefined) {
+        for (let i = productAddons.length - 1; i >= 0; i--) {
+          if (productAddons[i]!.addon_id === addonId)
+            productAddons.splice(i, 1);
+        }
+        if (addon.scope === 'products' && Array.isArray(body.product_ids)) {
+          for (const pid of [...new Set(body.product_ids.map(String))]) {
+            productAddons.push({
+              prod_id: pid,
+              addon_id: addonId,
+              is_active: true,
+            });
+          }
+        }
+      }
+      const hasTargets =
+        addon.scope === 'all' ||
+        (addon.scope === 'categories' &&
+          linkedCategoryIdsFor(addonId).length > 0) ||
+        (addon.scope === 'products' && linkedProductIdsFor(addonId).length > 0);
+      if (!hasTargets) {
+        addon.is_active = false;
+      } else if (body.is_active !== undefined) {
         addon.is_active = Boolean(body.is_active);
+      }
       data = serializeAddon(addon);
     } else if (
       /^\/restaurant\/addons\/\d+$/.test(path) &&
@@ -583,6 +745,10 @@ export async function setup(page: Page, activation = 'Active') {
       const addonId = path.split('/').at(-1)!;
       const idx = addons.findIndex((a) => a.addon_id === addonId);
       if (idx >= 0) addons.splice(idx, 1);
+      for (let i = categoryAddons.length - 1; i >= 0; i--) {
+        if (categoryAddons[i]!.addon_id === addonId)
+          categoryAddons.splice(i, 1);
+      }
       for (let i = productAddons.length - 1; i >= 0; i--) {
         if (productAddons[i]!.addon_id === addonId) productAddons.splice(i, 1);
       }

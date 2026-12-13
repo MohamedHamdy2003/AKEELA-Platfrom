@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -6,6 +6,10 @@ import {
   login,
 } from '../../../../packages/portal/test/browser-fixtures';
 test.use({ locale: 'en-US' });
+async function pickOption(page: Page, label: string, value: string) {
+  await page.getByLabel(label, { exact: true }).click();
+  await page.locator(`[role="option"][data-value="${value}"]`).click();
+}
 for (const width of [1536, 390])
   test(`Arabic date controls send ISO filters even in an English browser at ${width}px`, async ({
     page,
@@ -39,21 +43,15 @@ for (const width of [1536, 390])
         1,
       );
     }
-    await page
-      .getByLabel('من تاريخ — اليوم', { exact: true })
-      .selectOption('29');
-    await page
-      .getByLabel('من تاريخ — الشهر', { exact: true })
-      .selectOption('2');
+    await pickOption(page, 'من تاريخ — اليوم', '29');
+    await pickOption(page, 'من تاريخ — الشهر', '2');
     await page.getByLabel('من تاريخ — السنة', { exact: true }).fill('٢٠٢٤');
     await expect(
       page.getByLabel('من تاريخ — السنة', { exact: true }),
     ).toHaveValue('٢٠٢٤');
     await expect(
-      page
-        .getByLabel('من تاريخ — الشهر', { exact: true })
-        .locator('option:checked'),
-    ).toHaveText('فبراير');
+      page.getByLabel('من تاريخ — الشهر', { exact: true }),
+    ).toContainText('فبراير');
     // Single-bound date_from filter is sent immediately without waiting for date_to
     await expect
       .poll(() =>
@@ -65,12 +63,8 @@ for (const width of [1536, 390])
         }),
       )
       .toBe(true);
-    await page
-      .getByLabel('إلى تاريخ — اليوم', { exact: true })
-      .selectOption('1');
-    await page
-      .getByLabel('إلى تاريخ — الشهر', { exact: true })
-      .selectOption('3');
+    await pickOption(page, 'إلى تاريخ — اليوم', '1');
+    await pickOption(page, 'إلى تاريخ — الشهر', '3');
     await page.getByLabel('إلى تاريخ — السنة', { exact: true }).fill('2024');
     await expect
       .poll(() =>
@@ -102,19 +96,13 @@ for (const width of [1536, 390])
     await page.getByLabel('من تاريخ — السنة', { exact: true }).fill('٢٠٢٥');
     await expect(
       page.getByLabel('من تاريخ — اليوم', { exact: true }),
-    ).toHaveValue('');
-    await page
-      .getByLabel('من تاريخ — اليوم', { exact: true })
-      .selectOption('1');
+    ).toHaveAttribute('data-value', '');
+    await pickOption(page, 'من تاريخ — اليوم', '1');
     await expect(
       page.getByLabel('إلى تاريخ — السنة', { exact: true }),
     ).toHaveValue('');
-    await page
-      .getByLabel('إلى تاريخ — اليوم', { exact: true })
-      .selectOption('1');
-    await page
-      .getByLabel('إلى تاريخ — الشهر', { exact: true })
-      .selectOption('1');
+    await pickOption(page, 'إلى تاريخ — اليوم', '1');
+    await pickOption(page, 'إلى تاريخ — الشهر', '1');
     await page.getByLabel('إلى تاريخ — السنة', { exact: true }).fill('٢٠٢٥');
     await expect(page.getByRole('alert')).toContainText(
       'اختر تاريخًا مساويًا لتاريخ البداية أو بعده.',

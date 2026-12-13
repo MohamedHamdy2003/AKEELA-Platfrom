@@ -7,6 +7,10 @@ import {
   X,
 } from 'lucide-react';
 import { query } from '@akeela/portal/api';
+import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@akeela/portal/custom-select';
 import type { RestaurantReview } from '@akeela/portal/models';
 import {
   ActivityBadge,
@@ -302,23 +306,31 @@ export function Restaurants({
                 )}
               </div>
             </Field>
-            <Field label="حالة التفعيل">
-              <select
-                value={filter}
-                onChange={(event) => {
-                  setFilter(event.target.value);
-                  setPage(1);
-                  setSelected(null);
-                }}
-              >
-                <option value="">جميع المطاعم</option>
-                {Object.entries(labels).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <CustomSelect
+              label="حالة التفعيل"
+              size="sm"
+              value={filter}
+              options={[
+                { value: '', label: 'جميع المطاعم' },
+                ...Object.entries(labels).map(
+                  ([key, label]): CustomSelectOption => ({
+                    value: key,
+                    label,
+                    dotColor:
+                      key === 'Active'
+                        ? '#008657'
+                        : key === 'Pending'
+                          ? '#d97706'
+                          : '#c3343f',
+                  }),
+                ),
+              ]}
+              onChange={(next) => {
+                setFilter(next);
+                setPage(1);
+                setSelected(null);
+              }}
+            />
             {(filter || searchInput) && (
               <button
                 type="button"

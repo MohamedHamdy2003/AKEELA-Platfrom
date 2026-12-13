@@ -450,16 +450,19 @@ export class CartService {
     m: EntityManager,
   ): Promise<void> {
     const affected = (await m.query(
-      `DELETE FROM cart_items ci
-       WHERE ci.cart_item_id IN (
-         SELECT DISTINCT cia.cart_item_id
-         FROM cart_item_addons cia
-         WHERE cia.rest_id = $1 AND cia.addon_id = $2
+      `WITH deleted AS (
+         DELETE FROM cart_items ci
+         WHERE ci.cart_item_id IN (
+           SELECT DISTINCT cia.cart_item_id
+           FROM cart_item_addons cia
+           WHERE cia.rest_id = $1 AND cia.addon_id = $2
+         )
+         RETURNING ci.cart_id
        )
-       RETURNING ci.cart_id`,
+       SELECT DISTINCT cart_id FROM deleted`,
       [restId, addonId],
     )) as Array<{ cart_id: string }>;
-    const cartIds = [...new Set(affected.map((row) => row.cart_id))];
+    const cartIds = affected.map((row) => row.cart_id).filter(Boolean);
     if (cartIds.length) {
       await m.query(
         `DELETE FROM carts c

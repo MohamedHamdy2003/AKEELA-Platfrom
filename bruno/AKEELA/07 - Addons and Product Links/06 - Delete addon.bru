@@ -11,7 +11,7 @@ delete {
 }
 
 tests {
-  test('Successful delete unlinked addon', function () {
+  test('Successful delete addon', function () {
     expect(res.getStatus()).to.equal(200);
     expect(res.getBody().success).to.equal(true);
     expect(res.getBody().message).to.equal('Addon deleted.');
@@ -19,5 +19,5 @@ tests {
 }
 
 docs {
-  Permanently delete an unlinked owned addon (zero active product links). Preserves historical order item addon snapshots.
+  Permanently delete an owned addon directly regardless of scope or active links. Removes active cart items using it and preserves historical order item addon snapshots.
 }

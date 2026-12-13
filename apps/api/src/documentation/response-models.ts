@@ -292,11 +292,24 @@ export const responseModels: Record<string, SchemaObject> = {
     rest_id: id,
     addon_name: text('Addon name.'),
     addon_price: money,
+    scope: {
+      type: 'string',
+      enum: ['all', 'categories', 'products'],
+      description:
+        'Availability scope: all restaurant products, linked categories (auto-inherited by new products), or specific linked products.',
+    },
     is_active: bool,
+    linked_category_ids: {
+      type: 'array',
+      items: id,
+      description:
+        'Owned category IDs linked to this addon when scope is "categories".',
+    },
     linked_product_ids: {
       type: 'array',
       items: id,
-      description: 'Owned product IDs with an active link to this addon.',
+      description:
+        'Owned product IDs with an active link to this addon when scope is "products".',
     },
     ...timestamps,
   }),

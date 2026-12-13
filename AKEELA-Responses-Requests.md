@@ -154,7 +154,7 @@ Customers may save at most 2 addresses. Attempting to create a third address ret
 
 | Method | Route | Purpose | Request | Response data |
 |---|---|---|---|---|
-| GET | `/restaurant/products` | List owned products; optionally filter by category or unlinked status. | Query: `page=1&per_page=20&cat_id=100&unlinked=false` | `200` · List<Product> |
+| GET | `/restaurant/products` | List owned products; optionally filter by category, unlinked status, or product name search. | Query: `page=1&per_page=20&cat_id=100&unlinked=false&search=burger` | `200` · List<Product> |
 | GET | `/restaurant/products/{prod_id}` | Read product details for editing. | No body | `200` · Product |
 | POST | `/restaurant/products` | Create a product in an owned category or as an unlinked inactive product. | Body: `{"cat_id":"100","prod_name":"Burger","prod_description":"Grilled beef burger","prod_image_url":"https://example.com/burger.jpg","price":"100.00","is_active":true}` | `201` · Product |
 | PATCH | `/restaurant/products/{prod_id}` | Update product details, price, category link (or unlink with null), or activity. | Body: `{"cat_id":"100","prod_name":"Burger","prod_description":"Grilled beef burger","prod_image_url":"https://example.com/burger.jpg","price":"100.00","is_active":true}` | `200` · Product |
@@ -164,14 +164,14 @@ Customers may save at most 2 addresses. Attempting to create a third address ret
 
 | Method | Route | Purpose | Request | Response data |
 |---|---|---|---|---|
-| GET | `/restaurant/addons` | List owned addons; optionally filter by unlinked status. | Query: `page=1&per_page=20&unlinked=false` | `200` · List<Addon> |
-| POST | `/restaurant/addons` | Create an unlinked inactive addon and its price. | Body: `{"addon_name":"Cheese","addon_price":"10.00"}` | `201` · Addon |
-| PATCH | `/restaurant/addons/{addon_id}` | Update addon name, price, or activity (when linked). | Body: `{"addon_name":"Cheese","addon_price":"10.00","is_active":true}` | `200` · Addon |
+| GET | `/restaurant/addons` | List owned addons; optionally filter by scope or link readiness. | Query: `page=1&per_page=20&scope=categories` | `200` · List<Addon> |
+| POST | `/restaurant/addons` | Create an addon with smart scope (all products, selected categories, or specific products). | Body: `{"addon_name":"Cheese","addon_price":"10.00","scope":"categories","category_ids":["100"],"is_active":true}` | `201` · Addon |
+| PATCH | `/restaurant/addons/{addon_id}` | Update addon name, price, scope/targets, or activity. | Body: `{"addon_name":"Cheese","addon_price":"10.00","scope":"all","is_active":true}` | `200` · Addon |
 | GET | `/restaurant/products/{prod_id}/addons` | List the product's addon links, including inactive links. | No body | `200` · List<ProductAddon> |
 | PUT | `/restaurant/products/{prod_id}/addons/{addon_id}` | Create a link or enable/disable an existing link. | Body: `{"is_active":true}` | `200` · ProductAddon |
-| DELETE | `/restaurant/addons/{addon_id}` | Permanently delete an unlinked owned addon. | No body | `200` · Message |
+| DELETE | `/restaurant/addons/{addon_id}` | Permanently delete an owned addon while preserving historical order snapshots. | No body | `200` · Message |
 
-Product-addon PUT returns `200` for both a new link and an update. Linking an unlinked addon to its first product auto-activates the addon; unlinking its last active product auto-deactivates it.
+Product-addon PUT applies to `scope="products"` addons and returns `200` for both a new link and an update. Linking an unscoped addon to its first target auto-activates it; removing its last target auto-deactivates it.
 
 ## 08. Offers
 
@@ -480,7 +480,9 @@ For Restaurant users, `profile` contains `RestaurantProfile` plus `user_id` and 
   "rest_id": "10",
   "addon_name": "Cheese",
   "addon_price": "10.00",
+  "scope": "products",
   "is_active": true,
+  "linked_category_ids": [],
   "linked_product_ids": ["200"],
   "created_at": "2026-11-12T12:00:00.000+02:00",
   "updated_at": "2026-11-12T12:00:00.000+02:00"
@@ -500,7 +502,9 @@ For Restaurant users, `profile` contains `RestaurantProfile` plus `user_id` and 
     "rest_id": "10",
     "addon_name": "Cheese",
     "addon_price": "10.00",
+    "scope": "products",
     "is_active": true,
+    "linked_category_ids": [],
     "linked_product_ids": ["200"],
     "created_at": "2026-11-12T12:00:00.000+02:00",
     "updated_at": "2026-11-12T12:00:00.000+02:00"

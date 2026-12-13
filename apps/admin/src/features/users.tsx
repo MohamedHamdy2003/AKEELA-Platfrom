@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, query } from '@akeela/portal/api';
+import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@akeela/portal/custom-select';
 import type { User } from '@akeela/portal/models';
 import {
   Confirm,
@@ -200,36 +204,47 @@ export function Users({
       >
         <div className="filters">
           {!companyOnly && (
-            <Field label="نوع الحساب">
-              <select
-                value={role}
-                onChange={(event) => {
-                  setRole(event.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">جميع الأدوار</option>
-                {Object.entries(roles).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
-          <Field label="نشاط الحساب">
-            <select
-              value={active}
-              onChange={(event) => {
-                setActive(event.target.value);
+            <CustomSelect
+              label="نوع الحساب"
+              size="sm"
+              value={role}
+              options={[
+                { value: '', label: 'جميع الأدوار' },
+                ...Object.entries(roles).map(
+                  ([value, label]): CustomSelectOption => ({
+                    value,
+                    label,
+                    dotColor:
+                      value === 'Admin'
+                        ? '#0e352a'
+                        : value === 'Restaurant'
+                          ? '#008657'
+                          : value === 'Delivery_Company'
+                            ? '#1b5ca8'
+                            : '#64748b',
+                  }),
+                ),
+              ]}
+              onChange={(next) => {
+                setRole(next);
                 setPage(1);
               }}
-            >
-              <option value="">الكل</option>
-              <option value="true">نشط</option>
-              <option value="false">غير نشط</option>
-            </select>
-          </Field>
+            />
+          )}
+          <CustomSelect
+            label="نشاط الحساب"
+            size="sm"
+            value={active}
+            options={[
+              { value: '', label: 'الكل' },
+              { value: 'true', label: 'نشط', dotColor: '#008657' },
+              { value: 'false', label: 'غير نشط', dotColor: '#c3343f' },
+            ]}
+            onChange={(next) => {
+              setActive(next);
+              setPage(1);
+            }}
+          />
           {((!companyOnly && role) || active) && (
             <button
               type="button"

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, MessageCircle } from 'lucide-react';
 
 import type { Order, Driver } from '@akeela/portal/models';
-import { Confirm, Failure, Field, Loading } from '@akeela/portal/ui';
+import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@akeela/portal/custom-select';
+import { Confirm, Failure, Loading } from '@akeela/portal/ui';
 import { api } from '../lib/api';
 import {
   buildDriverOrderWhatsAppMessage,
@@ -148,28 +152,34 @@ export function DeliveryActions({
     ) : (
       <form onSubmit={(event) => void assign(event)}>
         <fieldset disabled={busy}>
-          <Field label="السائق">
-            <select
-              value={driver}
-              onChange={(event) => setDriver(event.target.value)}
-              required
-            >
-              <option value="">اختر سائقًا نشطًا</option>
-              {order.driver_id &&
-                !activeDrivers.some(
-                  (item) => item.driver_id === order.driver_id,
-                ) && (
-                  <option value={order.driver_id}>
-                    السائق الحالي #{order.driver_id} (غير نشط أو محذوف)
-                  </option>
-                )}
-              {activeDrivers.map((item) => (
-                <option key={item.driver_id} value={item.driver_id}>
-                  {item.driver_name} · {item.driver_phone}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <CustomSelect
+            label="السائق"
+            value={driver}
+            disabled={busy}
+            placeholder="اختر سائقًا نشطًا"
+            options={[
+              { value: '', label: 'اختر سائقًا نشطًا', tone: 'muted' },
+              ...(order.driver_id &&
+              !activeDrivers.some((item) => item.driver_id === order.driver_id)
+                ? [
+                    {
+                      value: order.driver_id,
+                      label: `السائق الحالي #${order.driver_id}`,
+                      statusPill: 'غير نشط أو محذوف',
+                      statusTone: 'warning' as const,
+                      tone: 'warning' as const,
+                    },
+                  ]
+                : []),
+              ...activeDrivers.map((item): CustomSelectOption => ({
+                value: item.driver_id,
+                label: item.driver_name,
+                meta: item.driver_phone,
+                dotColor: '#008657',
+              })),
+            ]}
+            onChange={setDriver}
+          />
           <div className="driver-form-actions">
             <button
               className="button primary full"

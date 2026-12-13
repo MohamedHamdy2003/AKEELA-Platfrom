@@ -1036,58 +1036,44 @@ export function AuthPage({
   const fields = error instanceof ApiError ? error.fields : {};
   return (
     <div className="portal auth-page" data-portal={theme}>
-      <section className="auth-identity">
-        <picture>
-          <source srcSet={logoWebp} type="image/webp" />
-          <img
-            src={logo}
-            alt="AKEELA"
-            width="135"
-            height="123"
-            decoding="async"
-          />
-        </picture>
-        <div>
-          <span className="identity-line" />
-          <h2>
-            {theme === 'admin'
-              ? 'رؤية واضحة.\nإدارة متكاملة.'
-              : 'كل طلب،\nفي مساره الصحيح.'}
-          </h2>
-          <p>
-            {theme === 'admin'
-              ? 'مساحة التشغيل والإشراف على منصة AKEELA.'
-              : 'مساحة إدارة الطلبات والسائقين لشركتك.'}
-          </p>
-        </div>
-        <small>منصة AKEELA · {title}</small>
-      </section>
       <main className="auth-content">
         <div className="auth-card">
-          <span className="auth-icon">
-            {theme === 'delivery' ? (
-              <Truck size={26} aria-hidden="true" />
-            ) : (
-              <UserRoundCog size={26} aria-hidden="true" />
-            )}
-          </span>
-          <h1>
-            {mode === 'login'
-              ? 'مرحبًا بعودتك'
-              : mode === 'verify'
-                ? 'تأكيد البريد الإلكتروني'
-                : mode === 'forgot'
-                  ? 'استعادة الحساب'
-                  : 'كلمة مرور جديدة'}
-          </h1>
-          {(mode !== 'login' || theme !== 'delivery') && (
-            <p>
-              {title} ·{' '}
+          <header className="auth-header">
+            <picture className="auth-brand-mark">
+              <source srcSet={logoWebp} type="image/webp" />
+              <img
+                className="auth-brand-logo"
+                src={logo}
+                alt="AKEELA"
+                width="84"
+                height="77"
+                decoding="sync"
+                fetchPriority="high"
+              />
+            </picture>
+            <span className="auth-portal-badge">
+              {theme === 'delivery' ? (
+                <Truck size={14} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <UserRoundCog size={14} strokeWidth={2} aria-hidden="true" />
+              )}
+              {title}
+            </span>
+            <h1>
               {mode === 'login'
-                ? 'سجّل الدخول للوصول لمساحة العمل.'
-                : 'رمز التأكيد يُرسل إلى البريد الإلكتروني فقط.'}
-            </p>
-          )}
+                ? 'مرحبًا بعودتك'
+                : mode === 'verify'
+                  ? 'تأكيد البريد الإلكتروني'
+                  : mode === 'forgot'
+                    ? 'استعادة الحساب'
+                    : 'كلمة مرور جديدة'}
+            </h1>
+            {mode !== 'login' && (
+              <p className="auth-subtitle">
+                رمز التأكيد يُرسل إلى البريد الإلكتروني فقط.
+              </p>
+            )}
+          </header>
           {notice && <Notice>{notice}</Notice>}
           {!!error && <Failure error={error} />}
           <form onSubmit={(event) => void submit(event)}>
@@ -1097,6 +1083,7 @@ export function AuthPage({
                   type="email"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
+                  placeholder="name@example.com"
                   required
                   autoComplete="email"
                   dir="ltr"
@@ -1200,6 +1187,7 @@ export function AuthPage({
           {mode === 'login' ? (
             <div className="auth-links">
               <button
+                type="button"
                 onClick={() => {
                   setMode('forgot');
                   setError(null);
@@ -1208,6 +1196,7 @@ export function AuthPage({
                 نسيت كلمة المرور؟
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setMode('verify');
                   setError(null);
@@ -1219,6 +1208,7 @@ export function AuthPage({
           ) : (
             <div className="auth-links">
               <button
+                type="button"
                 disabled={busy}
                 onClick={() => {
                   setMode('login');
@@ -1229,6 +1219,7 @@ export function AuthPage({
               </button>
               {mode === 'verify' && (
                 <button
+                  type="button"
                   disabled={busy || cooldown > 0 || !email}
                   onClick={() => {
                     setBusy(true);
@@ -1257,13 +1248,13 @@ export function AuthPage({
               )}
             </div>
           )}
-          <p className="auth-note">
-            {theme === 'admin'
-              ? 'حساب الإدارة يُجهّز مسبقًا من إعدادات المنصة.'
-              : 'حساب الشركة تنشئه إدارة المنصة.'}{' '}
-            لا يوجد تسجيل عام هنا.
-          </p>
         </div>
+        <p className="auth-note">
+          {theme === 'admin'
+            ? 'حساب الإدارة يُجهّز مسبقًا من إعدادات المنصة.'
+            : 'حساب الشركة تنشئه إدارة المنصة.'}{' '}
+          لا يوجد تسجيل عام هنا.
+        </p>
       </main>
     </div>
   );

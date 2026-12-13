@@ -9,10 +9,9 @@ The implementation uses compact Arabic typography, original identity assets, rea
 ## Identity and assets
 
 - Import [shared tokens](../packages/brand/tokens.css) before app styles via the `@akeela/brand` workspace.
-- Preserve the original [wordmark](../packages/brand/assets/logo.png) and [icon](../packages/brand/assets/icon.png). The login panel uses the wordmark in white.
+- Preserve the original [wordmark](../packages/brand/assets/logo.png) and [icon](../packages/brand/assets/icon.png). Centered auth cards display the original brand mark above the form without side hero panels.
 - Browser tabs use app-specific symbols without changing the in-app brand: Restaurant has a storefront in `apps/restaurant/public/favicon.svg`. Its title is `AKEELA - المطعم - <page>`, including login. Admin/Delivery tab identities are documented in [portal design](PORTAL-DESIGN.md).
-- [Botanical artwork](../packages/brand/assets/botanical.png) remains on the emerald login panel. Its entry reveal runs once; no continuous floating/decorative loop.
-- [Restaurant UI primitives](../apps/restaurant/src/components/ui.tsx) remain app-local, while shared realtime, session-storage, date-field, error-message, and logout-confirmation helpers live in `packages/portal`.
+- [Restaurant UI primitives](../apps/restaurant/src/components/ui.tsx) remain app-local, while shared realtime, session-storage, date-field, custom-select, error-message, and logout-confirmation helpers live in `packages/portal`.
 
 ## Tokens
 
@@ -44,10 +43,9 @@ Lucide navigation icons are 20px with the original metaphor/stroke system. Meani
 
 - Desktop right sidebar 248px (240px below 1250px), 64px topbar and 32px main gutters. Below 960px the sidebar becomes a dismissible drawer; phone forms stack below 680px.
 - Desktop collapse uses an 80px icon rail, accessible toggle/route names, hover titles and a 280ms eased grid transition from packages/brand/sidebar.css. The mark replaces the wordmark; reduced motion removes transitions. Mobile retains the full-width drawer and activation/keyboard guards. Collapse state is not persisted across reloads.
-- The sidebar logo is smaller and the navigation rows are 46px tall. The login form is capped at 440px, registration at 640px; a small wordmark anchors the white form. The brand panel retains room for the original botanical artwork.
+- The sidebar logo is smaller and the navigation rows are 46px tall. The centered login card is capped at 460px, registration at 680px; the brand wordmark anchors the card header.
 - Open headings/status strips lead into white rounded tables. Compact type does not reduce touch targets: ordinary controls stay approximately 46–50px tall, compact actions remain at least 38px. Tables preserve their columns and scroll inside their region on phones.
-- Two-column labeled forms retain normal native inputs/selects; focused fields use an emerald border and soft ring. Password controls remain centered against the actual input. Native dialogs keep keyboard focus, Escape and immediate dismissal guards.
-- All three apps use packages/brand/forms.css for a consistent single-select arrow with a 12px inset and reserved text space. RTL puts it on the left; LTR and forced-colors mode are supported without replacing native selection.
+- Two-column labeled forms retain normal native inputs and use `@akeela/portal/custom-select` (`CustomSelect`) for all dropdown selectors with keyboard navigation, search, portal positioning, and RTL styling. Password controls remain centered against the actual input. Native dialogs keep keyboard focus, Escape and immediate dismissal guards.
 - Pending is amber, Accepted/Delivered green, Picked_Up blue, Rejected/Failed red, Cancelled neutral. Only existing API enums are valid.
 - Skeletons reflect real pending requests; empty/error/success states preserve actual API feedback. All displayed metrics come from real endpoints; no invented preparation statuses, staff accounts, or multi-branch features exist.
 

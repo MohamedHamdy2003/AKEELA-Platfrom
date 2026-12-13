@@ -59,27 +59,23 @@ for (const width of [1536, 390]) {
       border.color,
     );
     const select = page.getByLabel('نوع الحساب', { exact: true });
-    const style = await select.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        arrow: style.backgroundImage,
-        position: style.backgroundPosition,
-        endPadding: parseFloat(style.paddingInlineEnd),
-      };
-    });
-    expect(style.arrow).not.toBe('none');
-    expect(style.position).toContain('12px');
-    expect(style.endPadding).toBeGreaterThanOrEqual(36);
+    await expect(select).toHaveAttribute('role', 'combobox');
+    await expect(select.locator('.cs-chevron')).toBeVisible();
+    await select.click();
+    await expect(
+      page.getByRole('listbox', { name: 'نوع الحساب' }),
+    ).toBeVisible();
     await page.screenshot({
       path: join(tmpdir(), `akeela-admin-user-details-${width}.png`),
       fullPage: true,
+      animations: 'disabled',
     });
     await Promise.all([
       page.waitForRequest(
         (request) =>
           new URL(request.url()).searchParams.get('role') === 'Customer',
       ),
-      select.selectOption('Customer'),
+      page.locator('[role="option"][data-value="Customer"]').click(),
     ]);
     expect(
       await page.evaluate(

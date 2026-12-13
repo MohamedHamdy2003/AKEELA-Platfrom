@@ -109,21 +109,23 @@ async function seedRestaurantCatalog(
         }),
       );
     }
-    for (const prodId of linkableProductIds) {
-      const exists = await linksRepo.existsBy({
-        rest_id: restId,
-        prod_id: prodId,
-        addon_id: addon.addon_id,
-      });
-      if (!exists) {
-        await linksRepo.save(
-          linksRepo.create({
-            rest_id: restId,
-            prod_id: prodId,
-            addon_id: addon.addon_id,
-            is_active: true,
-          }),
-        );
+    if ((addon.scope ?? 'products') === 'products') {
+      for (const prodId of linkableProductIds) {
+        const exists = await linksRepo.existsBy({
+          rest_id: restId,
+          prod_id: prodId,
+          addon_id: addon.addon_id,
+        });
+        if (!exists) {
+          await linksRepo.save(
+            linksRepo.create({
+              rest_id: restId,
+              prod_id: prodId,
+              addon_id: addon.addon_id,
+              is_active: true,
+            }),
+          );
+        }
       }
     }
   }

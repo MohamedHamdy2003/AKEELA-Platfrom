@@ -27,7 +27,13 @@ test('dispatcher assigns, picks up and delivers, then sees live changes', async 
     path: join(tmpdir(), 'akeela-delivery-desktop.png'),
     fullPage: true,
   });
-  await page.getByLabel('السائق', { exact: true }).selectOption('11');
+  await page.getByLabel('السائق', { exact: true }).click();
+  await expect(page.getByRole('listbox', { name: 'السائق' })).toBeVisible();
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-delivery-driver-select-open.png'),
+    animations: 'disabled',
+  });
+  await page.locator('[role="option"][data-value="11"]').click();
   await page.getByRole('button', { name: 'إسناد السائق', exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'تأكيد تسليم الطلب', exact: true }),

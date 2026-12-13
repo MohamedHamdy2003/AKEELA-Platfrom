@@ -256,6 +256,8 @@ erDiagram
 
 - `FK (rest_id, cat_id) → Categories (rest_id, cat_id) ON DELETE RESTRICT`: a category cannot be deleted while products are linked to it; unlinked products have `cat_id IS NULL`.
 - `UNIQUE (rest_id, prod_id)`.
+- `UNIQUE (rest_id, cat_id, normalize_search_text(prod_name)) WHERE cat_id IS NOT NULL` (`uq_products_rest_cat_name_norm`): prevents duplicate product names inside the same restaurant and category (case, spacing, and Arabic-variant normalized); the same name is allowed in different categories or different restaurants, and unlinked products (`cat_id IS NULL`) are exempt.
+- `CHECK (prod_name = btrim(prod_name))`.
 - `CHECK (price >= 0)`.
 - `CHECK (cat_id IS NOT NULL OR is_active = FALSE)`: unlinked products cannot be active until linked to an owned category.
 - The product and its category (when linked) must belong to the same restaurant.
@@ -390,6 +392,7 @@ CHECK (NOT (prod_id IS NOT NULL AND offer_id IS NOT NULL))
 │ rest_id           BIGINT          FK → Restaurant_Profiles │
 │ addon_name        VARCHAR(150)    NN                       │
 │ addon_price       DECIMAL(12,2)   NN                       │
+│ scope             VARCHAR(20)     DEFAULT 'products'       │
 │ is_active         BOOLEAN         DEFAULT TRUE             │
 │ created_at        TIMESTAMP       NN                       │
 │ updated_at        TIMESTAMP       NN                       │
@@ -398,13 +401,23 @@ CHECK (NOT (prod_id IS NOT NULL AND offer_id IS NOT NULL))
 
 - `UNIQUE (rest_id, addon_id)`.
 - `CHECK (addon_price >= 0)`.
-- Only the restaurant user who owns `rest_id` may create, edit, disable, or link its addons, just like products. Enforce ownership on the server.
-- Customers select addons when placing orders; they cannot edit the addon catalog or prices.
-- One addon can be linked to several products in the same restaurant. Its catalog price is the same for all linked products.
+- `CHECK (scope IN ('all', 'categories', 'products'))`.
+- Only the restaurant user who owns `rest_id` may create, edit, scope, disable, or delete its addons, just like products. Enforce ownership on the server.
+- Customers select eligible active addons when placing orders; they cannot edit the addon catalog or prices.
+- `scope = 'all'` applies automatically to every active categorized product in the restaurant; `scope = 'categories'` applies to all current and future products inside categories linked in `Category_Addons`; `scope = 'products'` applies to products with an active `Product_Addons` link. Its catalog price is the same wherever applied.
 
-### 3.14 Product_Addons
+### 3.14 Product_Addons & Category_Addons
 
 ```text
+┌────────────────────────────────────────────────┐
+│ Category_Addons                                │
+├────────────────────────────────────────────────┤
+│ rest_id           BIGINT          PK, FK       │
+│ cat_id            BIGINT          PK, FK       │
+│ addon_id          BIGINT          PK, FK       │
+│ created_at        TIMESTAMP       NN           │
+└────────────────────────────────────────────────┘
+
 ┌────────────────────────────────────────────────┐
 │ Product_Addons                                 │
 ├────────────────────────────────────────────────┤
@@ -417,11 +430,9 @@ CHECK (NOT (prod_id IS NOT NULL AND offer_id IS NOT NULL))
 └────────────────────────────────────────────────┘
 ```
 
-- `PRIMARY KEY (rest_id, prod_id, addon_id)`.
-- `FK (rest_id, prod_id) → Products (rest_id, prod_id) ON DELETE CASCADE`.
-- `FK (rest_id, addon_id) → Addons (rest_id, addon_id) ON DELETE CASCADE`.
-- A product may have zero or more allowed addons. The same addon cannot be linked twice to the same product.
-- Addons without any active links remain inactive (`is_active = FALSE`) and may be permanently deleted.
+- `Category_Addons`: `PRIMARY KEY (rest_id, cat_id, addon_id)`, `FK (rest_id, cat_id) → Categories (rest_id, cat_id) ON DELETE CASCADE`, `FK (rest_id, addon_id) → Addons (rest_id, addon_id) ON DELETE CASCADE`. Deleting a category auto-deactivates any `scope = 'categories'` addon left with zero linked categories.
+- `Product_Addons`: `PRIMARY KEY (rest_id, prod_id, addon_id)`, `FK (rest_id, prod_id) → Products (rest_id, prod_id) ON DELETE CASCADE`, `FK (rest_id, addon_id) → Addons (rest_id, addon_id) ON DELETE CASCADE`.
+- Category-scoped or product-scoped addons with zero targets remain inactive (`is_active = FALSE`) until linked. Deleting an owned addon cascades `Category_Addons` and `Product_Addons`, cleans affected open cart items, and preserves `Order_Item_Addons` snapshots (`addon_id` set to `NULL`).
 
 ### 3.15 Order_Item_Addons
 
@@ -445,7 +456,7 @@ CHECK (NOT (prod_id IS NOT NULL AND offer_id IS NOT NULL))
 - `FK (rest_id, order_item_id) → Order_Items (rest_id, order_item_id) ON DELETE RESTRICT`.
 - `FK (rest_id, prod_id) → Products (rest_id, prod_id) ON DELETE SET NULL (prod_id)`.
 - `FK (rest_id, addon_id) → Addons (rest_id, addon_id) ON DELETE SET NULL (addon_id)`.
-- At checkout, `prod_id` and `addon_id` are validated against active `Product_Addons` for the ordered product and restaurant. Offer items cannot have addons in this version.
+- At checkout, `prod_id` and `addon_id` are validated against the addon's active status and scope (`all`, linked `Category_Addons` for the product's category, or active `Product_Addons` link) for the ordered product and restaurant. Offer items cannot have addons in this version.
 - `CHECK (quantity > 0 AND unit_price >= 0)`.
 - Generate `subtotal = unit_price * quantity`. Check INTEGER quantity range and money totals for overflow; no additional business quantity cap.
 - `quantity` is the total number of addon units for this order item, not the amount per product. Two burgers with one cheese each use addon quantity `2`.
@@ -565,10 +576,10 @@ CHECK (
 ```
 
 - `UNIQUE (cart_item_id, addon_id)`.
-- `FK (rest_id, cart_item_id, prod_id) → Cart_Items (rest_id, cart_item_id, prod_id)`.
-- `FK (rest_id, prod_id, addon_id) → Product_Addons (rest_id, prod_id, addon_id)`.
+- `FK (rest_id, cart_item_id, prod_id) → Cart_Items (rest_id, cart_item_id, prod_id) ON DELETE CASCADE`.
+- `FK (rest_id, addon_id) → Addons (rest_id, addon_id) ON DELETE CASCADE`.
 - `CHECK (quantity > 0)`.
-- Required FK fields allow addons only for the matching product and restaurant. Offer items cannot have addons.
+- Required FK fields keep addons within the matching product and restaurant, while the application validates active addon scope eligibility (`all`, `categories`, or `products`) on add, update, quote, and checkout. Offer items cannot have addons.
 - `quantity` is the total addon units for this cart item, just like `Order_Item_Addons`. Two burgers with one cheese each use addon quantity `2`.
 - When the product quantity changes, update the addon quantities to match the customer's choices. Use separate item rows for different choices.
 - Read the current name and price from `Addons`. Save price and name snapshots only when creating the order.

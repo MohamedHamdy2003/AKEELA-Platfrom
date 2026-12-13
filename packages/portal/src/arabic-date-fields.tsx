@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { OrderDateFilters } from './screens';
+import { CustomSelect, type CustomSelectOption } from './custom-select';
 import {
   arabicDigits,
   dateValue,
@@ -82,36 +83,53 @@ function ArabicDate({
       change(nextEmitted);
     }
   }
+  const dayOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      { value: '', label: 'اليوم', tone: 'muted' },
+      ...Array.from({ length: days }, (_, index) => ({
+        value: String(index + 1),
+        label: arabicDigits(index + 1),
+      })),
+    ],
+    [days],
+  );
+  const monthOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      { value: '', label: 'الشهر', tone: 'muted' },
+      ...months.map((month, index) => ({
+        value: String(index + 1),
+        label: month,
+      })),
+    ],
+    [],
+  );
   return (
     <fieldset className="field arabic-date">
       <legend>{label}</legend>
       <div className="arabic-date-parts">
-        <select
-          aria-label={`${label} — اليوم`}
-          aria-describedby={hint}
+        <CustomSelect
+          standalone
+          size="xs"
+          searchable={false}
+          menuMinWidth={210}
+          menuGridColumns={4}
+          ariaLabel={`${label} — اليوم`}
+          ariaDescribedBy={hint}
           value={draft.day}
-          onChange={(event) => update('day', event.target.value)}
-        >
-          <option value="">اليوم</option>
-          {Array.from({ length: days }, (_, index) => (
-            <option key={index + 1} value={index + 1}>
-              {arabicDigits(index + 1)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={`${label} — الشهر`}
-          aria-describedby={hint}
+          options={dayOptions}
+          onChange={(next) => update('day', next)}
+        />
+        <CustomSelect
+          standalone
+          size="xs"
+          searchable={false}
+          menuMinWidth={168}
+          ariaLabel={`${label} — الشهر`}
+          ariaDescribedBy={hint}
           value={draft.month}
-          onChange={(event) => update('month', event.target.value)}
-        >
-          <option value="">الشهر</option>
-          {months.map((month, index) => (
-            <option key={month} value={index + 1}>
-              {month}
-            </option>
-          ))}
-        </select>
+          options={monthOptions}
+          onChange={(next) => update('month', next)}
+        />
         <input
           aria-label={`${label} — السنة`}
           aria-describedby={hint}

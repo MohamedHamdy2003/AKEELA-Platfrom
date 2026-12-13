@@ -18,6 +18,11 @@ import {
 } from 'lucide-react';
 import { query } from '@akeela/portal/api';
 import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@akeela/portal/custom-select';
+import {
+  ORDER_STATUS_DOTS,
   statuses,
   type AdminRestaurantAnalytics,
   type AnalyticsRange,
@@ -31,7 +36,6 @@ import {
   Badge,
   DetailSkeleton,
   Failure,
-  Field,
   OrderFacts,
   Pager,
   ResourceState,
@@ -955,22 +959,25 @@ function RestaurantOrdersTab({
         }
       >
         <div className="filters orders-filter-bar">
-          <Field label="حالة الطلب">
-            <select
-              value={filters.status}
-              onChange={(event) => {
-                setFilters({ ...filters, status: event.target.value });
-                setPage(1);
-              }}
-            >
-              <option value="">جميع الحالات</option>
-              {(Object.keys(statuses) as OrderStatus[]).map((key) => (
-                <option key={key} value={key}>
-                  {statuses[key]}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <CustomSelect
+            label="حالة الطلب"
+            size="sm"
+            value={filters.status}
+            options={[
+              { value: '', label: 'جميع الحالات' },
+              ...(Object.keys(statuses) as OrderStatus[]).map(
+                (key): CustomSelectOption => ({
+                  value: key,
+                  label: statuses[key],
+                  dotColor: ORDER_STATUS_DOTS[key],
+                }),
+              ),
+            ]}
+            onChange={(next) => {
+              setFilters((current) => ({ ...current, status: next }));
+              setPage(1);
+            }}
+          />
           <div key={resetSpin} style={{ display: 'contents' }}>
             <ArabicDateFields
               value={{ date_from: filters.date_from, date_to: filters.date_to }}

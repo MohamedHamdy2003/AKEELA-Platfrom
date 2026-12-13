@@ -20,6 +20,7 @@ import type {
   PolicySection,
   PolicySummary,
 } from '@akeela/portal/models';
+import { CustomSelect } from '@akeela/portal/custom-select';
 import {
   Failure,
   Field,
@@ -1029,17 +1030,27 @@ export function Policies() {
                 }
               />
             </Field>
-            <Field label="التصنيف">
-              <select
-                value={createCategory}
-                onChange={(e) =>
-                  setCreateCategory(e.target.value as PolicyCategory)
-                }
-              >
-                <option value="operational">سياسة تشغيلية</option>
-                <option value="legal">مستند قانوني</option>
-              </select>
-            </Field>
+            <CustomSelect
+              label="التصنيف"
+              size="sm"
+              value={createCategory}
+              disabled={busy}
+              options={[
+                {
+                  value: 'operational',
+                  label: 'سياسة تشغيلية',
+                  description: 'التوصيل، الدفع، الإلغاء، والخدمات',
+                  dotColor: '#2563eb',
+                },
+                {
+                  value: 'legal',
+                  label: 'مستند قانوني',
+                  description: 'الخصوصية، الشروط، وحذف الحساب',
+                  dotColor: '#008657',
+                },
+              ]}
+              onChange={(next) => setCreateCategory(next as PolicyCategory)}
+            />
           </div>
           <p className="policy-field-hint">
             يُستخدم المعرّف (Slug) في رابط الويب العام وفي استدعاء تطبيق الموبايل
@@ -1131,17 +1142,26 @@ export function Policies() {
               onChange={(e) => setEditTitle(e.target.value)}
             />
           </Field>
-          <Field label="التصنيف">
-            <select
-              value={editCategory}
-              onChange={(e) =>
-                setEditCategory(e.target.value as PolicyCategory)
-              }
-            >
-              <option value="legal">مستند قانوني</option>
-              <option value="operational">سياسة تشغيلية</option>
-            </select>
-          </Field>
+          <CustomSelect
+            label="التصنيف"
+            value={editCategory}
+            disabled={busy}
+            options={[
+              {
+                value: 'legal',
+                label: 'مستند قانوني',
+                description: 'الخصوصية، الشروط، وحذف الحساب',
+                dotColor: '#008657',
+              },
+              {
+                value: 'operational',
+                label: 'سياسة تشغيلية',
+                description: 'التوصيل، الدفع، الإلغاء، والخدمات',
+                dotColor: '#2563eb',
+              },
+            ]}
+            onChange={(next) => setEditCategory(next as PolicyCategory)}
+          />
           <Field label="الوصف المختصر">
             <textarea
               required

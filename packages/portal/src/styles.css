@@ -759,23 +759,13 @@ bdi,
   font-size: 12.5px;
 }
 .filters .field input,
-.filters .field select,
-.filters .arabic-date-parts select,
 .filters .arabic-date-parts input {
   min-height: 38px;
   height: 38px;
   padding-block: 5px;
-  padding-inline-start: 10px;
+  padding-inline: 10px;
   font-size: 13px;
   border-radius: 8px;
-}
-.filters .field input,
-.filters .arabic-date-parts input {
-  padding-inline-end: 10px;
-}
-.filters .field select,
-.filters .arabic-date-parts select {
-  padding-inline-end: 36px;
 }
 .filters .filters-reset {
   min-height: 38px;
@@ -830,7 +820,6 @@ bdi,
   margin-top: 2px;
 }
 .field input,
-.field select,
 .field textarea {
   border: 1px solid #ccd6dd;
   border-radius: 7px;
@@ -846,7 +835,6 @@ bdi,
   min-height: 90px;
 }
 .field input:focus,
-.field select:focus,
 .field textarea:focus {
   border-color: var(--p-accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--p-accent), transparent 93%);
@@ -1658,8 +1646,7 @@ tbody tr:last-child .badge[data-tooltip]:focus-visible::after {
   border-color: #f1d9dc;
   color: #a13845;
 }
-.text-button,
-.auth-links button {
+.text-button {
   color: var(--p-accent);
   font-size: 12px;
   text-decoration: underline;
@@ -1909,134 +1896,153 @@ dialog p {
   top: 10px;
 }
 .auth-page {
-  display: grid;
-  grid-template-columns: 42% 58%;
-  min-height: 100vh;
-  direction: rtl;
-}
-.auth-identity {
-  background: linear-gradient(
-    160deg,
-    var(--p-sidebar) 0%,
-    color-mix(in srgb, var(--p-sidebar), var(--p-accent) 26%) 100%
-  );
-  color: #fff;
-  min-height: 100vh;
-  padding: 55px 54px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  position: relative;
-  overflow: hidden;
-}
-.portal[data-portal='delivery'] .auth-identity {
-  background: linear-gradient(160deg, #1b5ca8 0%, #133e75 58%, #0d2b52 100%);
-}
-.portal[data-portal='delivery'] .auth-identity p {
-  color: #d6e6fa;
-}
-.portal[data-portal='delivery'] .auth-identity small {
-  color: #bdd5f4;
-}
-.auth-identity:after {
-  content: '';
-  position: absolute;
-  left: -100px;
-  bottom: 20px;
-  width: 400px;
-  height: 400px;
-  border: 1px solid #ffffff08;
-  border-radius: 50%;
-  pointer-events: none;
-  box-shadow:
-    0 0 0 45px #ffffff03,
-    0 0 0 90px #ffffff02;
-}
-.auth-identity img {
-  width: 135px;
-  filter: brightness(0) invert(1);
-  object-fit: contain;
-  align-self: flex-start;
-}
-.auth-identity h2 {
-  font-size: 36px;
-  font-weight: 500;
-  line-height: 1.9;
-  white-space: pre-line;
-  position: relative;
-}
-.auth-identity p {
-  color: #c3d2ce;
-  font-size: 13px;
-  max-width: 300px;
-}
-.identity-line {
-  height: 3px;
-  width: 40px;
-  background: var(--p-gold);
-  display: block;
-  margin-bottom: 30px;
-}
-.auth-identity small {
-  color: #b3c8c0;
-  font-size: 11px;
+  min-height: 100dvh;
+  direction: rtl;
+  background:
+    radial-gradient(
+      ellipse 78% 48% at 50% -10%,
+      color-mix(in srgb, var(--p-accent), transparent 90%),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 56% 36% at 50% 108%,
+      color-mix(in srgb, var(--p-gold), transparent 94%),
+      transparent 66%
+    ),
+    var(--p-bg);
 }
 .auth-content {
-  display: grid;
-  place-items: center;
-  padding: 45px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 40px 24px;
 }
 .auth-card {
   width: 100%;
-  max-width: 380px;
+  max-width: 440px;
+  padding: 36px 36px 30px;
+  background: var(--p-surface);
+  border: 1px solid color-mix(in srgb, var(--p-line), var(--p-text) 6%);
+  border-radius: 20px;
+  box-shadow:
+    0 1px 2px rgba(18, 41, 35, 0.04),
+    0 14px 36px -10px rgba(18, 41, 35, 0.08),
+    0 28px 64px -20px rgba(18, 41, 35, 0.06);
+  animation: auth-card-in 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+@keyframes auth-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.portal[data-portal='delivery'] .auth-card {
+  box-shadow:
+    0 1px 2px rgba(19, 38, 58, 0.04),
+    0 14px 36px -10px rgba(19, 38, 58, 0.09),
+    0 28px 64px -20px rgba(19, 38, 58, 0.06);
+}
+.auth-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 24px;
+}
+.auth-brand-mark {
+  display: block;
+  margin-bottom: 12px;
+}
+.auth-brand-logo {
+  display: block;
+  width: 72px;
+  height: 66px;
+  object-fit: contain;
+  margin: 0 auto;
+}
+.auth-portal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  margin-bottom: 12px;
+  border-radius: 999px;
+  background: var(--p-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--p-accent), transparent 76%);
+  color: var(--p-accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .auth-card h1 {
   font-size: 25px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0;
-  margin: 18px 0 6px;
+  line-height: 1.38;
+  margin: 0;
 }
-.auth-card > p {
+.auth-subtitle {
   color: var(--p-muted);
-  font-size: 12px;
-}
-.auth-icon {
-  width: 48px;
-  height: 48px;
-  border: 1px solid var(--p-line);
-  border-radius: 12px;
-  color: var(--p-accent);
-  display: grid;
-  place-items: center;
-  background: #fff;
-}
-.portal[data-portal='delivery'] .auth-icon,
-.portal[data-portal='admin'] .auth-icon {
-  background: color-mix(in srgb, var(--p-accent), transparent 92%);
-  border-color: color-mix(in srgb, var(--p-accent), transparent 75%);
-  color: var(--p-accent);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--p-accent), transparent 85%);
+  font-size: 13.5px;
+  margin: 6px 0 0;
 }
 .auth-card form {
-  margin-top: 25px;
+  margin-top: 0;
 }
 .auth-card fieldset {
   display: grid;
   gap: 18px;
 }
+.auth-card .field {
+  gap: 7px;
+}
+.auth-card .field input {
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  font-size: 15px;
+}
 .auth-links {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
-  margin: 19px 0;
+  margin: 22px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--p-line);
 }
-.auth-card .auth-note {
-  font-size: 11px;
-  margin-top: 30px;
-  line-height: 1.9;
+.auth-links button {
+  color: var(--p-muted);
+  font-weight: 500;
+  text-decoration: none;
+  padding: 5px 10px;
+  border-radius: 8px;
+  transition:
+    color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.auth-card input {
-  font-size: 14px;
+.auth-links button:hover:not(:disabled) {
+  color: var(--p-accent);
+  background: var(--p-accent-soft);
+}
+.auth-note {
+  width: 100%;
+  max-width: 440px;
+  margin: 0;
+  text-align: center;
+  color: var(--p-muted);
+  font-size: 12.5px;
+  line-height: 1.75;
+  opacity: 0.88;
 }
 .auth-password-wrap {
   position: relative;
@@ -2044,7 +2050,7 @@ dialog p {
   align-items: center;
 }
 .auth-password-wrap input {
-  padding-inline-end: 44px;
+  padding-inline-end: 46px;
 }
 .auth-password-toggle {
   position: absolute;
@@ -2053,7 +2059,7 @@ dialog p {
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 7px;
+  border-radius: 8px;
   color: var(--p-muted);
   cursor: pointer;
 }
@@ -2066,8 +2072,10 @@ dialog p {
   outline-offset: 2px;
 }
 .auth-card .button {
-  font-size: 13px;
-  min-height: 46px;
+  font-size: 15px;
+  min-height: 48px;
+  border-radius: 12px;
+  margin-top: 4px;
 }
 .muted {
   color: var(--p-muted);
@@ -2128,10 +2136,6 @@ dialog p {
 .portal[data-portal='delivery'] .dialog-head h2 {
   font-size: var(--dashboard-type-section);
 }
-.portal[data-portal='admin'] .auth-identity h2,
-.portal[data-portal='delivery'] .auth-identity h2 {
-  font-size: 36px;
-}
 .portal[data-portal='admin'] h3,
 .portal[data-portal='admin'] .detail-section h3,
 .portal[data-portal='admin'] .empty h3,
@@ -2161,7 +2165,7 @@ dialog p {
 .portal[data-portal='admin'] .field > span,
 .portal[data-portal='admin'] .field > .field-label,
 .portal[data-portal='admin'] .page-title p,
-.portal[data-portal='admin'] .auth-card > p,
+.portal[data-portal='admin'] .auth-subtitle,
 .portal[data-portal='admin'] .metric > div > span,
 .portal[data-portal='admin'] .breadcrumb,
 .portal[data-portal='admin'] .account-name,
@@ -2178,7 +2182,7 @@ dialog p {
 .portal[data-portal='delivery'] .field > span,
 .portal[data-portal='delivery'] .field > .field-label,
 .portal[data-portal='delivery'] .page-title p,
-.portal[data-portal='delivery'] .auth-card > p,
+.portal[data-portal='delivery'] .auth-subtitle,
 .portal[data-portal='delivery'] .metric > div > span,
 .portal[data-portal='delivery'] .breadcrumb,
 .portal[data-portal='delivery'] .account-name,
@@ -2219,10 +2223,8 @@ dialog p {
   font-size: var(--dashboard-type-caption);
 }
 .portal[data-portal='admin'] .field input,
-.portal[data-portal='admin'] .field select,
 .portal[data-portal='admin'] .field textarea,
 .portal[data-portal='delivery'] .field input,
-.portal[data-portal='delivery'] .field select,
 .portal[data-portal='delivery'] .field textarea {
   font-size: var(--dashboard-type-control);
 }
@@ -2235,24 +2237,14 @@ dialog p {
   font-size: 12.5px;
 }
 .portal[data-portal='admin'] .filters .field input,
-.portal[data-portal='admin'] .filters .field select,
 .portal[data-portal='delivery'] .filters .field input,
-.portal[data-portal='delivery'] .filters .field select,
-.portal[data-portal='admin'] .filters .arabic-date-parts select,
 .portal[data-portal='admin'] .filters .arabic-date-parts input,
-.portal[data-portal='delivery'] .filters .arabic-date-parts select,
 .portal[data-portal='delivery'] .filters .arabic-date-parts input {
   min-height: 38px;
   height: 38px;
   padding-block: 5px;
-  padding-inline-start: 10px;
+  padding-inline: 10px;
   font-size: 13px;
-}
-.portal[data-portal='admin'] .filters .field select,
-.portal[data-portal='delivery'] .filters .field select,
-.portal[data-portal='admin'] .filters .arabic-date-parts select,
-.portal[data-portal='delivery'] .filters .arabic-date-parts select {
-  padding-inline-end: 36px;
 }
 .portal[data-portal='admin'] .filters .filters-reset,
 .portal[data-portal='delivery'] .filters .filters-reset {
@@ -2288,12 +2280,6 @@ dialog p {
   .detail-panel {
     position: relative;
     top: 0;
-  }
-  .auth-identity {
-    padding: 42px 35px;
-  }
-  .auth-identity h2 {
-    font-size: 30px;
   }
   .connection {
     padding-left: 10px;
@@ -2468,7 +2454,6 @@ dialog p {
     margin-top: 0;
   }
   .field input,
-  .field select,
   .field textarea {
     font-size: 16px;
   }
@@ -2486,24 +2471,22 @@ dialog p {
   .quick-links {
     grid-template-columns: 1fr;
   }
-  .auth-page {
-    display: block;
-  }
-  .auth-identity {
-    display: none;
-  }
   .auth-content {
-    min-height: 100vh;
-    padding: 30px 24px;
+    padding: 24px 16px 36px;
   }
   .auth-card {
-    max-width: 390px;
+    padding: 28px 22px 24px;
+    border-radius: 16px;
+  }
+  .auth-brand-logo {
+    width: 64px;
+    height: 58px;
   }
   .auth-card input {
     font-size: 16px;
   }
   .auth-card h1 {
-    font-size: 24px;
+    font-size: 22px;
   }
   .profile-data {
     grid-template-columns: 1fr;
@@ -2549,10 +2532,8 @@ dialog p {
     font-size: var(--dashboard-type-page-mobile);
   }
   .portal[data-portal='admin'] .field input,
-  .portal[data-portal='admin'] .field select,
   .portal[data-portal='admin'] .field textarea,
   .portal[data-portal='delivery'] .field input,
-  .portal[data-portal='delivery'] .field select,
   .portal[data-portal='delivery'] .field textarea {
     font-size: 16px;
   }

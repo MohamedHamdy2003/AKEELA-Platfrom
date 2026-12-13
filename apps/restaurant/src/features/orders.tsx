@@ -9,9 +9,19 @@ import {
   X,
 } from 'lucide-react';
 import { ArabicDateFields } from '@akeela/portal/arabic-date-fields';
+import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@akeela/portal/custom-select';
+import { ORDER_STATUS_DOTS } from '@akeela/portal/models';
 import { api, query } from '../lib/api';
 import { dateTime, money, sumMoney } from '../lib/format';
-import { statuses, type Order, type OrderSummary } from '../lib/models';
+import {
+  statuses,
+  type Order,
+  type OrderStatus,
+  type OrderSummary,
+} from '../lib/models';
 import { useResource } from '../lib/use-resource';
 import { Presence } from '../components/presence';
 import {
@@ -24,7 +34,6 @@ import {
   Notice,
   PageHeading,
   Pager,
-  Select,
   TableSkeleton,
 } from '../components/ui';
 
@@ -122,25 +131,28 @@ export function Orders({
         subtitle="تابع الطلبات وتفاصيلها، خطوة بخطوة."
       />
       <div className="filter-bar">
-        <Select
+        <CustomSelect
           label="الحالة"
-          name="status"
+          size="sm"
           value={filters.status}
-          onChange={(event) => {
+          options={[
+            { value: '', label: 'كل الحالات' },
+            ...(Object.entries(statuses) as Array<[OrderStatus, string]>).map(
+              ([value, label]): CustomSelectOption => ({
+                value,
+                label,
+                dotColor: ORDER_STATUS_DOTS[value],
+              }),
+            ),
+          ]}
+          onChange={(next) => {
             setFilters((current) => ({
               ...current,
-              status: event.target.value,
+              status: next,
             }));
             setPage(1);
           }}
-        >
-          <option value="">كل الحالات</option>
-          {Object.entries(statuses).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </Select>
+        />
         <ArabicDateFields
           key={resetSpin}
           value={{ date_from: filters.date_from, date_to: filters.date_to }}

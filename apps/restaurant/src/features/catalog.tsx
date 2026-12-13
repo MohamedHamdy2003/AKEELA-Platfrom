@@ -10,19 +10,30 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
+  Check as CheckIcon,
   CheckCircle2,
   FolderOpen,
   Info,
+  Layers,
   Link2,
+  Package,
   Plus,
+  Search,
   SlidersHorizontal,
+  Store,
   Trash2,
   Unlink,
+  X,
 } from 'lucide-react';
 import { translateFieldReason } from '@akeela/portal/error-messages';
+import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@akeela/portal/custom-select';
 import { api, ApiError, query } from '../lib/api';
 import type {
   Addon,
+  AddonScope,
   CatalogKind,
   CatalogRecord,
   Category,
@@ -43,6 +54,10 @@ import { useResource } from '../lib/use-resource';
 import { Presence } from '../components/presence';
 import { ImagePicker } from '../components/image-picker';
 import {
+  CategorySelect,
+  type CategoryOption,
+} from '../components/category-select';
+import {
   Activity,
   ButtonContent,
   Check,
@@ -56,7 +71,6 @@ import {
   PageHeading,
   Pager,
   Picture,
-  Select,
   TextArea,
   TableSkeleton,
 } from '../components/ui';
@@ -94,11 +108,17 @@ const config = {
 } as const;
 
 type PoolFilter = 'all' | 'linked' | 'unlinked';
+type AddonScopeFilter = 'all_scopes' | AddonScope;
 
 type ConfirmState =
   | { kind: 'delete-category'; category: Category }
-  | { kind: 'unlink-product'; product: Product; categoryTitle?: string }
-  | { kind: 'delete-product'; product: Product }
+  | {
+      kind: 'unlink-product';
+      product: Product;
+      categoryTitle?: string;
+      reopenEditor?: boolean;
+    }
+  | { kind: 'delete-product'; product: Product; reopenEditor?: boolean }
   | { kind: 'delete-addon'; addon: Addon };
 
 function value(record: CatalogRecord, key: string): string {
@@ -164,15 +184,32 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
   const [page, setPage] = useState(1);
   const [category, setCategory] = useState('');
   const [pool, setPool] = useState<PoolFilter>('all');
+  const [addonScopeFilter, setAddonScopeFilter] =
+    useState<AddonScopeFilter>('all_scopes');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [poolCounts, setPoolCounts] = useState<{
+    all: number;
+    linked: number;
+    unlinked: number;
+  } | null>(null);
+  const [addonScopeCounts, setAddonScopeCounts] = useState<{
+    all_scopes: number;
+    all: number;
+    categories: number;
+    products: number;
+  } | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [categoriesRev, setCategoriesRev] = useState(0);
   const [pickerError, setPickerError] = useState<unknown>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
     null,
   );
   const [editing, setEditing] = useState<CatalogRecord | 'new' | null>(null);
+  const [editorNotice, setEditorNotice] = useState('');
+  const [editorScrollDanger, setEditorScrollDanger] = useState(false);
   const [linking, setLinking] = useState<Product | null>(null);
-  const [linkingAddon, setLinkingAddon] = useState<Addon | null>(null);
   const [movingProduct, setMovingProduct] = useState<{
     product: Product;
     mode: 'move' | 'link';
@@ -186,13 +223,95 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
     useState(false);
 
   useEffect(() => {
+    if (kind !== 'products') return;
+    const trimmed = searchInput.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [kind, searchInput, debouncedSearch]);
+
+  useEffect(() => {
+    if (kind !== 'products') {
+      return;
+    }
+    const controller = new AbortController();
+    Promise.all([
+      api.request<CatalogRecord[]>(
+        '/restaurant/products' +
+          query({ page: 1, per_page: 1, unlinked: 'false' }),
+        { signal: controller.signal },
+      ),
+      api.request<CatalogRecord[]>(
+        '/restaurant/products' +
+          query({ page: 1, per_page: 1, unlinked: 'true' }),
+        { signal: controller.signal },
+      ),
+    ])
+      .then(([linkedRes, unlinkedRes]) => {
+        if (controller.signal.aborted) return;
+        const linked = linkedRes.meta?.total ?? linkedRes.data.length;
+        const unlinked = unlinkedRes.meta?.total ?? unlinkedRes.data.length;
+        setPoolCounts({ all: linked + unlinked, linked, unlinked });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPoolCounts(null);
+      });
+    return () => controller.abort();
+  }, [kind, detailsRev]);
+
+  useEffect(() => {
+    if (kind !== 'addons') {
+      return;
+    }
+    const controller = new AbortController();
+    Promise.all([
+      api.request<Addon[]>(
+        '/restaurant/addons' + query({ page: 1, per_page: 1, scope: 'all' }),
+        { signal: controller.signal },
+      ),
+      api.request<Addon[]>(
+        '/restaurant/addons' +
+          query({ page: 1, per_page: 1, scope: 'categories' }),
+        { signal: controller.signal },
+      ),
+      api.request<Addon[]>(
+        '/restaurant/addons' +
+          query({ page: 1, per_page: 1, scope: 'products' }),
+        { signal: controller.signal },
+      ),
+    ])
+      .then(([allRes, catRes, prodRes]) => {
+        if (controller.signal.aborted) return;
+        const all = allRes.meta?.total ?? allRes.data.length;
+        const categoriesCount = catRes.meta?.total ?? catRes.data.length;
+        const productsCount = prodRes.meta?.total ?? prodRes.data.length;
+        setAddonScopeCounts({
+          all_scopes: all + categoriesCount + productsCount,
+          all,
+          categories: categoriesCount,
+          products: productsCount,
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAddonScopeCounts(null);
+      });
+    return () => controller.abort();
+  }, [kind, detailsRev]);
+
+  const activePoolCounts = kind === 'products' ? poolCounts : null;
+  const activeAddonScopeCounts = kind === 'addons' ? addonScopeCounts : null;
+
+  useEffect(() => {
     if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(''), 5000);
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
   const unlinkedQuery =
-    (kind === 'products' || kind === 'addons') && pool !== 'all'
+    kind === 'products' && pool !== 'all'
       ? pool === 'unlinked'
         ? 'true'
         : 'false'
@@ -207,6 +326,12 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
         cat_id:
           kind === 'products' && pool !== 'unlinked' ? category : undefined,
         unlinked: unlinkedQuery,
+        scope:
+          kind === 'addons' && addonScopeFilter !== 'all_scopes'
+            ? addonScopeFilter
+            : undefined,
+        search:
+          kind === 'products' && debouncedSearch ? debouncedSearch : undefined,
       }),
   );
 
@@ -228,6 +353,7 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
   );
   const needsAllCategoriesFetch =
     kind === 'products' ||
+    kind === 'addons' ||
     (kind === 'categories' &&
       !singlePageCategories &&
       Boolean(resource.result || !resource.loading));
@@ -235,6 +361,7 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
   useEffect(() => {
     if (singlePageCategories) {
       setCategories(singlePageCategories);
+      setCategoriesLoaded(true);
       setPickerError(null);
     }
   }, [singlePageCategories]);
@@ -245,7 +372,10 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
     setPickerError(null);
     allPages<Category>('/restaurant/categories', controller.signal)
       .then((rows) => {
-        if (!controller.signal.aborted) setCategories(rows);
+        if (!controller.signal.aborted) {
+          setCategories(rows);
+          setCategoriesLoaded(true);
+        }
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setPickerError(cause);
@@ -256,7 +386,7 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
   const refreshAll = (message?: string) => {
     if (message) setFeedback(message);
     resource.reload();
-    setCategoriesRev((n) => n + 1);
+    if (kind !== 'addons') setCategoriesRev((n) => n + 1);
     setDetailsRev((n) => n + 1);
   };
 
@@ -277,15 +407,30 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
           `تم مسح التصنيف «${confirmState.category.cat_title}» وإعادة ضبط الترتيب تلقائياً.`,
         );
       } else if (confirmState.kind === 'unlink-product') {
-        await api.request(
+        const response = await api.request<Product>(
           '/restaurant/products/' + confirmState.product.prod_id,
           { method: 'PATCH', body: { cat_id: null } },
         );
+        const updatedProduct: Product = response.data ?? {
+          ...confirmState.product,
+          cat_id: null,
+          is_active: false,
+        };
+        const shouldReopen = Boolean(confirmState.reopenEditor);
         setConfirmState(null);
-        setEditing(null);
-        refreshAll(
-          `تم فك ربط «${confirmState.product.prod_name}» ونقله إلى قائمة المنتجات غير المربوطة (غير المفعّلة).`,
-        );
+        if (shouldReopen) {
+          setEditorNotice(
+            'تم فك ربط المنتج من التصنيف. يمكنك الآن مسحه نهائياً أو ربطه بتصنيف آخر.',
+          );
+          setEditorScrollDanger(true);
+          setEditing(updatedProduct);
+          refreshAll();
+        } else {
+          setEditing(null);
+          refreshAll(
+            `تم فك ربط «${confirmState.product.prod_name}» ونقله إلى قائمة المنتجات غير المربوطة (غير المفعّلة).`,
+          );
+        }
       } else if (confirmState.kind === 'delete-product') {
         await api.request(
           '/restaurant/products/' + confirmState.product.prod_id,
@@ -351,8 +496,10 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
               </>
             ) : null}{' '}
             ونقله إلى قائمة <strong>المنتجات غير المربوطة (غير المفعّلة)</strong>
-            . لن يظهر المنتج للعملاء حتى يتم ربطه بتصنيف مرة أخرى، ويمكنك مسحه
-            نهائياً من هناك.
+            . لن يظهر المنتج للعملاء حتى يتم ربطه بتصنيف مرة أخرى
+            {confirmState.reopenEditor
+              ? '، وستُعاد فتح نافذة المنتج مباشرةً لإتاحة المسح النهائي أو التعديل.'
+              : '، ويمكنك مسحه نهائياً من هناك.'}
           </>
         ),
         confirmLabel: 'تأكيد فك الربط',
@@ -477,23 +624,26 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
         title={cfg.title}
         subtitle={cfg.subtitle}
         action={
-          <button className="button primary" onClick={() => setEditing('new')}>
+          <button
+            className="button primary"
+            onClick={() => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
+              setEditing('new');
+            }}
+          >
             <Plus size={19} />
             إضافة {cfg.singular}
           </button>
         }
       />
 
-      {(kind === 'products' || kind === 'addons') && (
+      {kind === 'products' && (
         <div className="cat-toolbar">
           <div
             className="cat-seg"
             role="group"
-            aria-label={
-              kind === 'products'
-                ? 'تصفية المنتجات حسب الربط'
-                : 'تصفية الإضافات حسب الربط'
-            }
+            aria-label="تصفية المنتجات حسب الربط"
           >
             <button
               type="button"
@@ -503,7 +653,12 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                 setPage(1);
               }}
             >
-              {kind === 'products' ? 'كل المنتجات' : 'كل الإضافات'}
+              <span>كل المنتجات</span>
+              {activePoolCounts !== null && (
+                <span className="cat-seg-count" data-tone="neutral">
+                  <bdi>{activePoolCounts.all}</bdi>
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -513,7 +668,12 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                 setPage(1);
               }}
             >
-              {kind === 'products' ? 'مربوطة بتصنيف' : 'مربوطة بمنتجات'}
+              <span>مربوطة بتصنيف</span>
+              {activePoolCounts !== null && (
+                <span className="cat-seg-count" data-tone="neutral">
+                  <bdi>{activePoolCounts.linked}</bdi>
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -524,28 +684,149 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                 setPage(1);
               }}
             >
-              غير مربوطة (غير مفعّلة)
+              <span>غير مربوطة (غير مفعّلة)</span>
+              {activePoolCounts !== null && (
+                <span
+                  className="cat-seg-count"
+                  data-tone={
+                    activePoolCounts.unlinked > 0 ? 'warning' : 'neutral'
+                  }
+                >
+                  <bdi>{activePoolCounts.unlinked}</bdi>
+                </span>
+              )}
             </button>
           </div>
 
-          {kind === 'products' && pool !== 'unlinked' && (
-            <Select
+          {pool !== 'unlinked' && (
+            <CategorySelect
               label="التصنيف"
               hideLabel
+              compact
               value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
+              options={[
+                { value: '', label: 'كل التصنيفات' },
+                ...[...categories]
+                  .sort((a, b) => a.display_order - b.display_order)
+                  .map((c): CategoryOption => ({
+                    value: c.cat_id,
+                    label: c.cat_title,
+                    order: c.display_order,
+                    inactive: !c.is_active,
+                    count: c.product_count,
+                  })),
+              ]}
+              onChange={(next) => {
+                setCategory(next);
+                setPage(1);
+              }}
+            />
+          )}
+
+          <div className="cat-search">
+            <Search size={16} className="cat-search-ico" aria-hidden="true" />
+            <input
+              type="search"
+              className="cat-search-input"
+              value={searchInput}
+              placeholder="ابحث باسم المنتج…"
+              aria-label="بحث في المنتجات"
+              maxLength={150}
+              onChange={(event) => setSearchInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  setDebouncedSearch(searchInput.trim());
+                  setPage(1);
+                }
+              }}
+            />
+            {searchInput && (
+              <button
+                type="button"
+                className="cat-search-clear"
+                aria-label="مسح البحث"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedSearch('');
+                  setPage(1);
+                }}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {kind === 'addons' && (
+        <div className="cat-toolbar">
+          <div
+            className="cat-seg"
+            role="group"
+            aria-label="تصفية الإضافات حسب النطاق"
+          >
+            <button
+              type="button"
+              aria-pressed={addonScopeFilter === 'all_scopes'}
+              onClick={() => {
+                setAddonScopeFilter('all_scopes');
                 setPage(1);
               }}
             >
-              <option value="">كل التصنيفات</option>
-              {categories.map((c) => (
-                <option key={c.cat_id} value={c.cat_id}>
-                  {c.cat_title}
-                </option>
-              ))}
-            </Select>
-          )}
+              <span>كل الإضافات</span>
+              {activeAddonScopeCounts !== null && (
+                <span className="cat-seg-count" data-tone="neutral">
+                  <bdi>{activeAddonScopeCounts.all_scopes}</bdi>
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-pressed={addonScopeFilter === 'all'}
+              onClick={() => {
+                setAddonScopeFilter('all');
+                setPage(1);
+              }}
+            >
+              <span>كل المطعم</span>
+              {activeAddonScopeCounts !== null && (
+                <span className="cat-seg-count" data-tone="neutral">
+                  <bdi>{activeAddonScopeCounts.all}</bdi>
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-pressed={addonScopeFilter === 'categories'}
+              onClick={() => {
+                setAddonScopeFilter('categories');
+                setPage(1);
+              }}
+            >
+              <span>حسب التصنيف</span>
+              {activeAddonScopeCounts !== null && (
+                <span className="cat-seg-count" data-tone="neutral">
+                  <bdi>{activeAddonScopeCounts.categories}</bdi>
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-pressed={addonScopeFilter === 'products'}
+              onClick={() => {
+                setAddonScopeFilter('products');
+                setPage(1);
+              }}
+            >
+              <span>حسب المنتج</span>
+              {activeAddonScopeCounts !== null && (
+                <span className="cat-seg-count" data-tone="neutral">
+                  <bdi>{activeAddonScopeCounts.products}</bdi>
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       )}
 
@@ -560,13 +841,6 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
         </AlertBanner>
       )}
 
-      {kind === 'addons' && pool === 'unlinked' && (
-        <AlertBanner tone="warning">
-          الإضافات غير المربوطة بأي منتج تكون غير مفعّلة تلقائياً. اربط الإضافة
-          بمنتج واحد على الأقل لتفعيلها تلقائياً، أو يمكنك مسحها نهائياً من هنا.
-        </AlertBanner>
-      )}
-
       <div className="panel table-panel">
         {!resource.result && resource.loading ? (
           <TableSkeleton columns={kind === 'offers' ? 6 : 5} />
@@ -574,17 +848,21 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
           <Failure error={resource.error} retry={resource.reload} />
         ) : !resource.result?.data.length ? (
           <Empty>
-            {pool === 'unlinked'
-              ? kind === 'products'
+            {kind === 'products' && debouncedSearch
+              ? `لا توجد منتجات تطابق «${debouncedSearch}».`
+              : kind === 'products' && pool === 'unlinked'
                 ? 'لا توجد منتجات غير مربوطة حالياً.'
-                : 'لا توجد إضافات غير مربوطة حالياً.'
-              : pool === 'linked'
-                ? kind === 'products'
+                : kind === 'products' && pool === 'linked'
                   ? 'لا توجد منتجات مربوطة بتصنيف حالياً.'
-                  : 'لا توجد إضافات مربوطة بمنتجات حالياً.'
-                : kind === 'products' && category
-                  ? 'لا توجد منتجات في هذا التصنيف حالياً.'
-                  : `لم تُضف أي ${cfg.title} بعد.`}
+                  : kind === 'products' && category
+                    ? 'لا توجد منتجات في هذا التصنيف حالياً.'
+                    : kind === 'addons' && addonScopeFilter === 'all'
+                      ? 'لا توجد إضافات على مستوى كل المطعم حالياً.'
+                      : kind === 'addons' && addonScopeFilter === 'categories'
+                        ? 'لا توجد إضافات مربوطة بتصنيفات حالياً.'
+                        : kind === 'addons' && addonScopeFilter === 'products'
+                          ? 'لا توجد إضافات مخصصة لمنتجات محددة حالياً.'
+                          : `لم تُضف أي ${cfg.title} بعد.`}
           </Empty>
         ) : (
           <div className="table-scroll">
@@ -611,8 +889,17 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                     kind === 'products' ? (record as Product) : null;
                   const addonRecord =
                     kind === 'addons' ? (record as Addon) : null;
-                  const addonLinkedCount =
+                  const addonScope: AddonScope =
+                    addonRecord?.scope ?? 'products';
+                  const addonCatIds = addonRecord?.linked_category_ids ?? [];
+                  const addonProdCount =
                     addonRecord?.linked_product_ids?.length ?? 0;
+                  const addonCategoryNames = addonCatIds
+                    .map(
+                      (id) =>
+                        categories.find((c) => c.cat_id === id)?.cat_title,
+                    )
+                    .filter((t): t is string => Boolean(t));
 
                   return (
                     <tr key={value(record, cfg.id)}>
@@ -667,25 +954,53 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                               </span>
                             </div>
                           ))}
-                        {addonRecord &&
-                          (addonLinkedCount > 0 ? (
-                            <small className="cell-subtitle">
-                              مربوطة بـ{' '}
-                              {countArabic(
-                                addonLinkedCount,
-                                'منتج',
-                                'منتجين',
-                                'منتجات',
-                              )}
-                            </small>
-                          ) : (
-                            <div>
+                        {addonRecord && (
+                          <div>
+                            {addonScope === 'all' ? (
+                              <span className="addon-scope-tag is-all">
+                                <Store size={12} aria-hidden="true" />
+                                كل منتجات المطعم
+                              </span>
+                            ) : addonScope === 'categories' ? (
+                              addonCatIds.length > 0 ? (
+                                <span className="addon-scope-tag is-categories">
+                                  <Layers size={12} aria-hidden="true" />
+                                  {addonCategoryNames.length > 0
+                                    ? addonCategoryNames.length <= 2
+                                      ? addonCategoryNames.join('، ')
+                                      : `${addonCategoryNames.slice(0, 2).join('، ')} +${addonCategoryNames.length - 2}`
+                                    : countArabic(
+                                        addonCatIds.length,
+                                        'تصنيف',
+                                        'تصنيفين',
+                                        'تصنيفات',
+                                      )}
+                                </span>
+                              ) : (
+                                <span className="cat-unlinked-tag">
+                                  <Unlink size={12} aria-hidden="true" />
+                                  غير مربوطة بتصنيف
+                                </span>
+                              )
+                            ) : addonProdCount > 0 ? (
+                              <span className="addon-scope-tag is-products">
+                                <Package size={12} aria-hidden="true" />
+                                مربوطة بـ{' '}
+                                {countArabic(
+                                  addonProdCount,
+                                  'منتج',
+                                  'منتجين',
+                                  'منتجات',
+                                )}
+                              </span>
+                            ) : (
                               <span className="cat-unlinked-tag">
                                 <Unlink size={12} aria-hidden="true" />
                                 غير مربوطة بأي منتج
                               </span>
-                            </div>
-                          ))}
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td>
                         {catRecord ? (
@@ -759,18 +1074,13 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                               ربط بتصنيف
                             </button>
                           )}
-                          {addonRecord && (
-                            <button
-                              className="button compact-sm secondary"
-                              onClick={() => setLinkingAddon(addonRecord)}
-                            >
-                              <Link2 size={15} />
-                              ربط بمنتجات
-                            </button>
-                          )}
                           <button
                             className="button compact-sm secondary"
-                            onClick={() => setEditing(record)}
+                            onClick={() => {
+                              setEditorNotice('');
+                              setEditorScrollDanger(false);
+                              setEditing(record);
+                            }}
                           >
                             تعديل
                           </button>
@@ -800,7 +1110,7 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                               مسح
                             </button>
                           )}
-                          {addonRecord && addonLinkedCount === 0 && (
+                          {addonRecord && (
                             <button
                               className="button compact-sm danger-outline"
                               aria-label={'مسح ' + addonRecord.addon_name}
@@ -833,22 +1143,37 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
           <CatalogEditor
             kind={kind}
             record={editing === 'new' ? null : editing}
+            initialNotice={editorNotice}
+            scrollToDangerZone={editorScrollDanger}
             allCategories={categories}
-            onClose={() => setEditing(null)}
+            categoriesLoaded={categoriesLoaded}
+            onClose={() => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
+              setEditing(null);
+            }}
             onSaved={() => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
               setEditing(null);
               refreshAll();
             }}
             onRequestDeleteCategory={(cat) => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
               setEditing(null);
               setConfirmError(null);
               setConfirmState({ kind: 'delete-category', category: cat });
             }}
             onOpenCategoryDetails={(cat) => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
               setEditing(null);
               setSelectedCategoryId(cat.cat_id);
             }}
             onRequestUnlinkProduct={(product) => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
               setEditing(null);
               setConfirmError(null);
               setConfirmState({
@@ -857,21 +1182,24 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
                 categoryTitle: categories.find(
                   (c) => c.cat_id === product.cat_id,
                 )?.cat_title,
+                reopenEditor: true,
               });
             }}
             onRequestDeleteProduct={(product) => {
+              setEditorNotice('');
+              setEditorScrollDanger(false);
               setEditing(null);
               setConfirmError(null);
-              setConfirmState({ kind: 'delete-product', product });
+              setConfirmState({
+                kind: 'delete-product',
+                product,
+                reopenEditor: true,
+              });
             }}
             onRequestDeleteAddon={(addon) => {
               setEditing(null);
               setConfirmError(null);
               setConfirmState({ kind: 'delete-addon', addon });
-            }}
-            onOpenAddonLinks={(addon) => {
-              setEditing(null);
-              setLinkingAddon(addon);
             }}
           />
         )}
@@ -881,18 +1209,8 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
         {linking && (
           <AddonLinks
             product={linking}
+            categories={categories}
             onClose={() => setLinking(null)}
-            onChanged={() => refreshAll()}
-          />
-        )}
-      </Presence>
-
-      <Presence>
-        {linkingAddon && (
-          <AddonProductsDialog
-            addon={linkingAddon}
-            onClose={() => setLinkingAddon(null)}
-            onChanged={() => refreshAll()}
           />
         )}
       </Presence>
@@ -930,8 +1248,19 @@ export function Catalog({ kind }: { kind: CatalogKind }) {
             onConfirm={executeConfirm}
             onClose={() => {
               if (!confirmBusy) {
+                const previousProduct =
+                  (confirmState.kind === 'unlink-product' ||
+                    confirmState.kind === 'delete-product') &&
+                  confirmState.reopenEditor
+                    ? confirmState.product
+                    : null;
                 setConfirmState(null);
                 setConfirmError(null);
+                if (previousProduct) {
+                  setEditorNotice('');
+                  setEditorScrollDanger(true);
+                  setEditing(previousProduct);
+                }
               }
             }}
           />
@@ -1336,16 +1665,21 @@ function MoveProductDialog({
   onClose: () => void;
   onSaved: (targetCategoryTitle: string) => void;
 }) {
-  const choices =
-    mode === 'move'
-      ? categories.filter((c) => c.cat_id !== product.cat_id)
-      : categories;
+  const choices = useMemo(() => {
+    const filtered =
+      mode === 'move'
+        ? categories.filter((c) => c.cat_id !== product.cat_id)
+        : categories;
+    return [...filtered].sort((a, b) => a.display_order - b.display_order);
+  }, [categories, mode, product.cat_id]);
   const [targetId, setTargetId] = useState(choices[0]?.cat_id ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
-    if (!targetId && choices[0]) setTargetId(choices[0].cat_id);
+    if (!choices.some((c) => c.cat_id === targetId)) {
+      setTargetId(choices[0]?.cat_id ?? '');
+    }
   }, [choices, targetId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -1398,19 +1732,22 @@ function MoveProductDialog({
       ) : (
         <form onSubmit={submit}>
           <fieldset disabled={busy}>
-            <Select
+            <CategorySelect
               label="التصنيف المستهدف"
               value={targetId}
-              onChange={(e) => setTargetId(e.target.value)}
-              required
-            >
-              {choices.map((c) => (
-                <option key={c.cat_id} value={c.cat_id}>
-                  #{c.display_order} — {c.cat_title}
-                  {!c.is_active ? ' (متوقف)' : ''}
-                </option>
-              ))}
-            </Select>
+              disabled={busy}
+              options={choices.map((c): CategoryOption => ({
+                value: c.cat_id,
+                label: c.cat_title,
+                order: c.display_order,
+                inactive: !c.is_active,
+                count: c.product_count,
+              }))}
+              onChange={(next) => {
+                setTargetId(next);
+                setError(null);
+              }}
+            />
             <div className="actions">
               <button type="submit" className="button primary" disabled={busy}>
                 <ButtonContent busy={busy} pending="جارٍ الحفظ…">
@@ -1438,7 +1775,10 @@ const moneyPattern = '[0-9]{1,10}(\\.[0-9]{1,2})?';
 export function CatalogEditor({
   kind,
   record,
+  initialNotice = '',
+  scrollToDangerZone = false,
   allCategories = [],
+  categoriesLoaded = false,
   onClose,
   onSaved,
   onRequestDeleteCategory,
@@ -1446,11 +1786,13 @@ export function CatalogEditor({
   onRequestUnlinkProduct,
   onRequestDeleteProduct,
   onRequestDeleteAddon,
-  onOpenAddonLinks,
 }: {
   kind: CatalogKind;
   record: CatalogRecord | null;
+  initialNotice?: string;
+  scrollToDangerZone?: boolean;
   allCategories?: Category[];
+  categoriesLoaded?: boolean;
   onClose: () => void;
   onSaved: () => void;
   onRequestDeleteCategory?: (category: Category) => void;
@@ -1458,7 +1800,6 @@ export function CatalogEditor({
   onRequestUnlinkProduct?: (product: Product) => void;
   onRequestDeleteProduct?: (product: Product) => void;
   onRequestDeleteAddon?: (addon: Addon) => void;
-  onOpenAddonLinks?: (addon: Addon) => void;
 }) {
   const cfg = config[kind];
   const [values, setValues] = useState<Record<string, string>>(() => {
@@ -1474,9 +1815,32 @@ export function CatalogEditor({
     }
     return seed;
   });
+  const [addonScope, setAddonScope] = useState<AddonScope>(() => {
+    if (kind === 'addons' && record) {
+      return (record as Addon).scope ?? 'products';
+    }
+    return 'all';
+  });
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(
+    () =>
+      kind === 'addons' && record
+        ? [...((record as Addon).linked_category_ids ?? [])]
+        : [],
+  );
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>(() =>
+    kind === 'addons' && record
+      ? [...((record as Addon).linked_product_ids ?? [])]
+      : [],
+  );
+  const [addonProducts, setAddonProducts] = useState<Product[]>([]);
+  const [addonProductsLoaded, setAddonProductsLoaded] = useState(false);
+  const [addonProductsLoading, setAddonProductsLoading] = useState(false);
+  const [addonProductsError, setAddonProductsError] = useState<unknown>(null);
+  const [addonProductsRev, setAddonProductsRev] = useState(0);
+  const [addonProductSearch, setAddonProductSearch] = useState('');
   const [active, setActive] = useState(() => {
     if (record) return record.is_active;
-    if (kind === 'addons' || kind === 'products') return false;
+    if (kind === 'products') return false;
     return true;
   });
   const [file, setFile] = useState<File | null>(null);
@@ -1484,14 +1848,16 @@ export function CatalogEditor({
   const [savedId, setSavedId] = useState(initialId);
   const [loadedProduct, setLoadedProduct] = useState<Product | null>(null);
   const didMutate = useRef(false);
+  const dangerZoneRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
   const [categories, setCategories] = useState<Category[]>(allCategories);
   const [loading, setLoading] = useState(
-    kind === 'products' && (Boolean(initialId) || allCategories.length === 0),
+    kind === 'products' &&
+      (Boolean(initialId) || (!categoriesLoaded && allCategories.length === 0)),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(initialNotice);
 
   const handleClose = () => {
     if (busy) return;
@@ -1500,16 +1866,22 @@ export function CatalogEditor({
   };
 
   useEffect(() => {
-    if (allCategories.length > 0 || kind === 'categories') {
+    if (categoriesLoaded || allCategories.length > 0 || kind === 'categories') {
       setCategories(allCategories);
       if (kind === 'products' && !initialId) {
         setLoading(false);
       }
     }
-  }, [kind, initialId, allCategories]);
+  }, [kind, initialId, allCategories, categoriesLoaded]);
 
   useEffect(() => {
-    if (kind !== 'products' || allCategories.length > 0) return;
+    if (
+      (kind !== 'products' && kind !== 'addons') ||
+      categoriesLoaded ||
+      allCategories.length > 0
+    ) {
+      return;
+    }
     const controller = new AbortController();
     allPages<Category>('/restaurant/categories', controller.signal)
       .then((rows) => {
@@ -1522,7 +1894,30 @@ export function CatalogEditor({
         if (!controller.signal.aborted && !initialId) setLoading(false);
       });
     return () => controller.abort();
-  }, [kind, initialId, allCategories.length]);
+  }, [kind, initialId, allCategories.length, categoriesLoaded]);
+
+  useEffect(() => {
+    if (kind !== 'addons' || addonScope !== 'products' || addonProductsLoaded) {
+      return;
+    }
+    const controller = new AbortController();
+    setAddonProductsLoading(true);
+    setAddonProductsError(null);
+    allPages<Product>('/restaurant/products', controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setAddonProducts(rows);
+          setAddonProductsLoaded(true);
+        }
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setAddonProductsError(cause);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAddonProductsLoading(false);
+      });
+    return () => controller.abort();
+  }, [kind, addonScope, addonProductsLoaded, addonProductsRev]);
 
   useEffect(() => {
     if (kind !== 'products' || !initialId) return;
@@ -1555,8 +1950,22 @@ export function CatalogEditor({
     return () => controller.abort();
   }, [kind, initialId]);
 
-  const set = (name: string, val: string) =>
+  useEffect(() => {
+    if (!scrollToDangerZone || loading) return;
+    dangerZoneRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [scrollToDangerZone, loading]);
+
+  const set = (name: string, val: string) => {
     setValues((old) => ({ ...old, [name]: val }));
+    if (
+      kind === 'products' &&
+      (name === 'prod_name' || name === 'cat_id') &&
+      error instanceof ApiError &&
+      error.code === 'CONFLICT'
+    ) {
+      setError(null);
+    }
+  };
   const err = (name: string) =>
     error instanceof ApiError
       ? error.fields[name]
@@ -1572,9 +1981,12 @@ export function CatalogEditor({
       ? (loadedProduct ?? (record ? (record as Product) : null))
       : null;
   const editingAddon = kind === 'addons' && record ? (record as Addon) : null;
-  const addonLinkedCount = editingAddon?.linked_product_ids?.length ?? 0;
-  const isAddonUnlinked =
-    kind === 'addons' && (!editingAddon || addonLinkedCount === 0);
+  const addonHasTargets =
+    kind !== 'addons' ||
+    addonScope === 'all' ||
+    (addonScope === 'categories' && selectedCategoryIds.length > 0) ||
+    (addonScope === 'products' && selectedProductIds.length > 0);
+  const isAddonUnlinked = kind === 'addons' && !addonHasTargets;
 
   const sortedCategories = [
     ...(editingCategory &&
@@ -1583,6 +1995,66 @@ export function CatalogEditor({
       : []),
     ...categories,
   ].sort((a, b) => a.display_order - b.display_order);
+
+  const groupedAddonProducts = useMemo(() => {
+    if (kind !== 'addons' || addonScope !== 'products') return [];
+    const term = addonProductSearch.trim().toLowerCase();
+    const visible = term
+      ? addonProducts.filter((p) => p.prod_name.toLowerCase().includes(term))
+      : addonProducts;
+    const groups: Array<{
+      key: string;
+      title: string;
+      products: Product[];
+    }> = [];
+    for (const cat of sortedCategories) {
+      const items = visible.filter((p) => p.cat_id === cat.cat_id);
+      if (items.length > 0) {
+        groups.push({ key: cat.cat_id, title: cat.cat_title, products: items });
+      }
+    }
+    const uncategorized = visible.filter((p) => !p.cat_id);
+    if (uncategorized.length > 0) {
+      groups.push({
+        key: '__unlinked__',
+        title: 'منتجات غير مربوطة بتصنيف',
+        products: uncategorized,
+      });
+    }
+    return groups;
+  }, [kind, addonScope, addonProductSearch, addonProducts, sortedCategories]);
+
+  const handleAddonScopeChange = (nextScope: AddonScope) => {
+    const hadTargets = addonHasTargets;
+    setAddonScope(nextScope);
+    const nextHasTargets =
+      nextScope === 'all' ||
+      (nextScope === 'categories' && selectedCategoryIds.length > 0) ||
+      (nextScope === 'products' && selectedProductIds.length > 0);
+    if (!nextHasTargets) {
+      setActive(false);
+    } else if (!hadTargets && nextHasTargets) {
+      setActive(true);
+    }
+  };
+
+  const toggleAddonCategory = (catId: string) => {
+    const next = selectedCategoryIds.includes(catId)
+      ? selectedCategoryIds.filter((id) => id !== catId)
+      : [...selectedCategoryIds, catId];
+    setSelectedCategoryIds(next);
+    if (selectedCategoryIds.length === 0 && next.length > 0) setActive(true);
+    else if (next.length === 0) setActive(false);
+  };
+
+  const toggleAddonProduct = (prodId: string) => {
+    const next = selectedProductIds.includes(prodId)
+      ? selectedProductIds.filter((id) => id !== prodId)
+      : [...selectedProductIds, prodId];
+    setSelectedProductIds(next);
+    if (selectedProductIds.length === 0 && next.length > 0) setActive(true);
+    else if (next.length === 0) setActive(false);
+  };
 
   const todayCairo = cairoDate();
   const initialOfferStartDate =
@@ -1661,9 +2133,13 @@ export function CatalogEditor({
       }
       if (kind === 'addons') {
         body.addon_price = values.addon_price;
-        if (savedId && !isAddonUnlinked) {
-          body.is_active = active;
+        body.scope = addonScope;
+        if (addonScope === 'categories') {
+          body.category_ids = selectedCategoryIds;
+        } else if (addonScope === 'products') {
+          body.product_ids = selectedProductIds;
         }
+        body.is_active = addonHasTargets ? active : false;
       }
       if (kind === 'offers') {
         if (offerStartInPast)
@@ -1774,22 +2250,25 @@ export function CatalogEditor({
 
               {kind === 'categories' && editingCategory && (
                 <div className="cat-swap-field">
-                  <Select
+                  <CustomSelect
                     label="ترتيب العرض (تبديل مع تصنيف موجود)"
-                    name="display_order"
                     value={
                       values.display_order ||
                       String(editingCategory.display_order)
                     }
-                    onChange={(e) => set('display_order', e.target.value)}
-                  >
-                    {sortedCategories.map((c) => (
-                      <option key={c.cat_id} value={String(c.display_order)}>
-                        {c.display_order} — {c.cat_title}
-                        {c.cat_id === editingCategory.cat_id ? ' (الحالي)' : ''}
-                      </option>
-                    ))}
-                  </Select>
+                    disabled={busy}
+                    options={sortedCategories.map((c): CustomSelectOption => ({
+                      value: String(c.display_order),
+                      label: c.cat_title,
+                      badge: `#${c.display_order}`,
+                      statusPill:
+                        c.cat_id === editingCategory.cat_id
+                          ? 'الحالي'
+                          : undefined,
+                      statusTone: 'accent',
+                    }))}
+                    onChange={(next) => set('display_order', next)}
+                  />
                   <small className="muted">
                     اختيار موضع تصنيف آخر يقوم بتبديل ترتيبهما مباشرةً دون تكرار.
                   </small>
@@ -1798,13 +2277,30 @@ export function CatalogEditor({
 
               {kind === 'products' && (
                 <>
-                  <Select
+                  <CategorySelect
                     label="التصنيف"
-                    name="cat_id"
                     value={values.cat_id ?? ''}
-                    onChange={(e) => {
+                    disabled={busy}
+                    tone={isProductUnlinked ? 'danger' : 'default'}
+                    error={err('cat_id')}
+                    emptyText="لا توجد تصنيفات مضافة بعد. يمكنك إضافة تصنيف من صفحة «التصنيفات»."
+                    options={[
+                      {
+                        value: '',
+                        label: 'بدون تصنيف',
+                        description: 'غير مربوط · غير مفعّل للعملاء',
+                        unlinked: true,
+                      },
+                      ...sortedCategories.map((c): CategoryOption => ({
+                        value: c.cat_id,
+                        label: c.cat_title,
+                        order: c.display_order,
+                        inactive: !c.is_active,
+                        count: c.product_count,
+                      })),
+                    ]}
+                    onChange={(next) => {
                       const prev = values.cat_id ?? '';
-                      const next = e.target.value;
                       set('cat_id', next);
                       if (!next) {
                         setActive(false);
@@ -1812,15 +2308,7 @@ export function CatalogEditor({
                         setActive(true);
                       }
                     }}
-                  >
-                    <option value="">بدون تصنيف (غير مربوط / غير مفعّل)</option>
-                    {categories.map((c) => (
-                      <option key={c.cat_id} value={c.cat_id}>
-                        {c.cat_title}
-                        {!c.is_active ? ' (متوقف)' : ''}
-                      </option>
-                    ))}
-                  </Select>
+                  />
                   <TextArea
                     label="الوصف"
                     name="prod_description"
@@ -1834,11 +2322,307 @@ export function CatalogEditor({
                 </>
               )}
 
-              {kind === 'addons' &&
-                input('addon_price', 'السعر بالجنيه المصري', {
-                  pattern: moneyPattern,
-                  maxLength: 13,
-                })}
+              {kind === 'addons' && (
+                <>
+                  {input('addon_price', 'السعر بالجنيه المصري', {
+                    pattern: moneyPattern,
+                    maxLength: 13,
+                  })}
+
+                  <div className="addon-scope-section full">
+                    <span className="addon-scope-label">
+                      نطاق ظهور الإضافة للعملاء
+                    </span>
+                    <div
+                      className="addon-scope-grid"
+                      role="group"
+                      aria-label="نطاق ظهور الإضافة"
+                    >
+                      <button
+                        type="button"
+                        className="addon-scope-card"
+                        aria-pressed={addonScope === 'all'}
+                        onClick={() => handleAddonScopeChange('all')}
+                      >
+                        <span className="addon-scope-card-head">
+                          <Store size={16} aria-hidden="true" />
+                          كل منتجات المطعم
+                        </span>
+                        <span className="addon-scope-card-desc">
+                          تظهر تلقائياً مع كل أصناف القائمة.
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="addon-scope-card"
+                        aria-pressed={addonScope === 'categories'}
+                        onClick={() => handleAddonScopeChange('categories')}
+                      >
+                        <span className="addon-scope-card-head">
+                          <Layers size={16} aria-hidden="true" />
+                          تصنيفات محددة
+                        </span>
+                        <span className="addon-scope-card-desc">
+                          تورثها كل منتجات التصنيف الحالية والجديدة تلقائياً.
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="addon-scope-card"
+                        aria-pressed={addonScope === 'products'}
+                        onClick={() => handleAddonScopeChange('products')}
+                      >
+                        <span className="addon-scope-card-head">
+                          <Package size={16} aria-hidden="true" />
+                          منتجات محددة
+                        </span>
+                        <span className="addon-scope-card-desc">
+                          تظهر فقط على المنتجات التي تختارها بنفسك.
+                        </span>
+                      </button>
+                    </div>
+
+                    {addonScope === 'categories' && (
+                      <div className="addon-target-box">
+                        <div className="addon-target-head">
+                          <span className="addon-target-title">
+                            اختر التصنيفات
+                            <span className="addon-target-count">
+                              ({selectedCategoryIds.length} من{' '}
+                              {sortedCategories.length})
+                            </span>
+                          </span>
+                          {sortedCategories.length > 0 && (
+                            <button
+                              type="button"
+                              className="addon-target-toggle"
+                              onClick={() => {
+                                const allSelected =
+                                  selectedCategoryIds.length ===
+                                  sortedCategories.length;
+                                if (allSelected) {
+                                  setSelectedCategoryIds([]);
+                                  setActive(false);
+                                } else {
+                                  setSelectedCategoryIds(
+                                    sortedCategories.map((c) => c.cat_id),
+                                  );
+                                  setActive(true);
+                                }
+                              }}
+                            >
+                              {selectedCategoryIds.length ===
+                              sortedCategories.length
+                                ? 'إلغاء تحديد الكل'
+                                : 'تحديد الكل'}
+                            </button>
+                          )}
+                        </div>
+                        {sortedCategories.length === 0 ? (
+                          <small className="muted">
+                            لا توجد تصنيفات بعد. أضف تصنيفاً من صفحة «التصنيفات»
+                            أو اختر «كل منتجات المطعم».
+                          </small>
+                        ) : (
+                          <div className="addon-cat-chips">
+                            {sortedCategories.map((cat) => {
+                              const checked = selectedCategoryIds.includes(
+                                cat.cat_id,
+                              );
+                              return (
+                                <button
+                                  key={cat.cat_id}
+                                  type="button"
+                                  className="addon-cat-chip"
+                                  aria-pressed={checked}
+                                  onClick={() =>
+                                    toggleAddonCategory(cat.cat_id)
+                                  }
+                                >
+                                  <span className="addon-cat-chip-main">
+                                    {checked && (
+                                      <CheckIcon size={14} aria-hidden="true" />
+                                    )}
+                                    <span className="addon-cat-chip-title">
+                                      {cat.cat_title}
+                                    </span>
+                                  </span>
+                                  <span className="addon-cat-chip-meta">
+                                    {countArabic(
+                                      cat.product_count ?? 0,
+                                      'منتج',
+                                      'منتجين',
+                                      'منتجات',
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {addonScope === 'products' && (
+                      <div className="addon-target-box">
+                        <div className="addon-target-head">
+                          <span className="addon-target-title">
+                            اختر المنتجات
+                            <span className="addon-target-count">
+                              ({selectedProductIds.length} من{' '}
+                              {addonProducts.length})
+                            </span>
+                          </span>
+                          {addonProducts.length > 0 && (
+                            <button
+                              type="button"
+                              className="addon-target-toggle"
+                              onClick={() => {
+                                const allSelected =
+                                  selectedProductIds.length ===
+                                  addonProducts.length;
+                                if (allSelected) {
+                                  setSelectedProductIds([]);
+                                  setActive(false);
+                                } else {
+                                  setSelectedProductIds(
+                                    addonProducts.map((p) => p.prod_id),
+                                  );
+                                  setActive(true);
+                                }
+                              }}
+                            >
+                              {selectedProductIds.length ===
+                              addonProducts.length
+                                ? 'إلغاء تحديد الكل'
+                                : 'تحديد الكل'}
+                            </button>
+                          )}
+                        </div>
+                        {addonProductsLoading ? (
+                          <Loading />
+                        ) : addonProductsError ? (
+                          <div className="addon-target-error">
+                            <Notice error={addonProductsError} />
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              onClick={() => setAddonProductsRev((n) => n + 1)}
+                            >
+                              إعادة تحميل المنتجات
+                            </button>
+                          </div>
+                        ) : addonProducts.length === 0 ? (
+                          <small className="muted">
+                            لا توجد منتجات مضافة بعد. يمكنك حفظ الإضافة بنطاق
+                            «كل منتجات المطعم» أو إضافة منتجات أولاً.
+                          </small>
+                        ) : (
+                          <>
+                            <div
+                              className="cat-search"
+                              style={{ width: '100%' }}
+                            >
+                              <Search
+                                size={15}
+                                className="cat-search-ico"
+                                aria-hidden="true"
+                              />
+                              <input
+                                type="search"
+                                className="cat-search-input"
+                                value={addonProductSearch}
+                                placeholder="ابحث باسم المنتج…"
+                                aria-label="بحث في منتجات الإضافة"
+                                onChange={(e) =>
+                                  setAddonProductSearch(e.target.value)
+                                }
+                              />
+                            </div>
+                            {groupedAddonProducts.length === 0 ? (
+                              <small className="muted">
+                                لا توجد منتجات مطابقة للبحث.
+                              </small>
+                            ) : (
+                              <div className="addon-prod-groups">
+                                {groupedAddonProducts.map((group) => {
+                                  const groupIds = group.products.map(
+                                    (p) => p.prod_id,
+                                  );
+                                  const allGroupSelected = groupIds.every(
+                                    (id) => selectedProductIds.includes(id),
+                                  );
+                                  return (
+                                    <div
+                                      key={group.key}
+                                      className="addon-prod-group"
+                                    >
+                                      <div className="addon-prod-group-head">
+                                        <span>{group.title}</span>
+                                        <button
+                                          type="button"
+                                          className="addon-target-toggle"
+                                          onClick={() => {
+                                            const next = allGroupSelected
+                                              ? selectedProductIds.filter(
+                                                  (id) =>
+                                                    !groupIds.includes(id),
+                                                )
+                                              : [
+                                                  ...new Set([
+                                                    ...selectedProductIds,
+                                                    ...groupIds,
+                                                  ]),
+                                                ];
+                                            setSelectedProductIds(next);
+                                            if (
+                                              selectedProductIds.length === 0 &&
+                                              next.length > 0
+                                            ) {
+                                              setActive(true);
+                                            } else if (next.length === 0) {
+                                              setActive(false);
+                                            }
+                                          }}
+                                        >
+                                          {allGroupSelected
+                                            ? 'إلغاء التصنيف'
+                                            : 'تحديد التصنيف'}
+                                        </button>
+                                      </div>
+                                      <div className="addon-prod-group-list">
+                                        {group.products.map((prod) => (
+                                          <div
+                                            key={prod.prod_id}
+                                            className="addon-prod-group-row"
+                                          >
+                                            <Check
+                                              label={prod.prod_name}
+                                              checked={selectedProductIds.includes(
+                                                prod.prod_id,
+                                              )}
+                                              onChange={() =>
+                                                toggleAddonProduct(prod.prod_id)
+                                              }
+                                            />
+                                            <bdi>{money(prod.price)}</bdi>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
 
               {kind === 'offers' && (
                 <>
@@ -1919,10 +2703,10 @@ export function CatalogEditor({
 
               {isAddonUnlinked && (
                 <div className="full">
-                  <AlertBanner tone="info">
-                    {editingAddon
-                      ? 'هذه الإضافة غير مربوطة بأي منتج، لذلك تظل غير مفعّلة تلقائياً. اربطها بمنتج واحد على الأقل لتفعيلها تلقائياً.'
-                      : 'تبدأ الإضافة الجديدة غير مفعّلة تلقائياً حتى يتم ربطها بمنتج واحد على الأقل، وعندها تُفعَّل تلقائياً.'}
+                  <AlertBanner tone="warning">
+                    {addonScope === 'categories'
+                      ? 'اختر تصنيفاً واحداً على الأقل لتفعيل الإضافة تلقائياً، وإلا ستُحفظ غير مفعّلة.'
+                      : 'اختر منتجاً واحداً على الأقل لتفعيل الإضافة تلقائياً، وإلا ستُحفظ غير مفعّلة.'}
                   </AlertBanner>
                 </div>
               )}
@@ -2008,7 +2792,7 @@ export function CatalogEditor({
             )}
 
             {editingProduct && onRequestDeleteProduct && (
-              <div className="cat-danger-zone">
+              <div className="cat-danger-zone" ref={dangerZoneRef}>
                 <div className="cat-danger-head">
                   <h3>فك الربط والمسح النهائي</h3>
                   <div className="cat-danger-actions">
@@ -2052,20 +2836,9 @@ export function CatalogEditor({
                 <div className="cat-danger-head">
                   <h3>مسح الإضافة</h3>
                   <div className="cat-danger-actions">
-                    {addonLinkedCount > 0 && onOpenAddonLinks && (
-                      <button
-                        type="button"
-                        className="button compact-sm secondary"
-                        onClick={() => onOpenAddonLinks(editingAddon)}
-                      >
-                        <Link2 size={15} />
-                        إدارة ربط المنتجات
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="button compact-sm danger"
-                      disabled={addonLinkedCount > 0}
                       onClick={() => onRequestDeleteAddon(editingAddon)}
                     >
                       <Trash2 size={15} />
@@ -2073,18 +2846,10 @@ export function CatalogEditor({
                     </button>
                   </div>
                 </div>
-                {addonLinkedCount > 0 ? (
-                  <AlertBanner tone="warning">
-                    لا يمكن مسح الإضافة لأنها مربوطة حالياً بـ{' '}
-                    {countArabic(addonLinkedCount, 'منتج', 'منتجين', 'منتجات')}.
-                    فك ربطها من جميع المنتجات أولاً ثم امسحها نهائياً.
-                  </AlertBanner>
-                ) : (
-                  <AlertBanner tone="success">
-                    الإضافة غير مربوطة بأي منتج حالياً ويمكن مسحها نهائياً مع
-                    الحفاظ على سجل الطلبات السابقة.
-                  </AlertBanner>
-                )}
+                <AlertBanner tone="info">
+                  يمكن مسح الإضافة مباشرةً في أي وقت مع إزالتها من القائمة
+                  الحالية والحفاظ الكامل على سجل الطلبات السابقة.
+                </AlertBanner>
               </div>
             )}
           </fieldset>
@@ -2096,12 +2861,12 @@ export function CatalogEditor({
 
 function AddonLinks({
   product,
+  categories,
   onClose,
-  onChanged,
 }: {
   product: Product;
+  categories: Category[];
   onClose: () => void;
-  onChanged?: () => void;
 }) {
   const [addons, setAddons] = useState<Addon[]>([]);
   const [links, setLinks] = useState<ProductAddon[]>([]);
@@ -2111,7 +2876,7 @@ function AddonLinks({
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading((prev) => (addons.length === 0 ? true : prev));
+    setLoading(true);
     setError(null);
     Promise.all([
       allPages<Addon>('/restaurant/addons', controller.signal),
@@ -2148,7 +2913,6 @@ function AddonLinks({
       return [
         ...current,
         {
-          prod_id: product.prod_id,
           addon_id: addon.addon_id,
           is_active: active,
           addon,
@@ -2162,6 +2926,14 @@ function AddonLinks({
         '/restaurant/products/' + product.prod_id + '/addons/' + addon.addon_id,
         { method: 'PUT', body: { is_active: active } },
       );
+      setLinks((current) => {
+        const exists = current.some((l) => l.addon_id === addon.addon_id);
+        return exists
+          ? current.map((l) =>
+              l.addon_id === addon.addon_id ? response.data : l,
+            )
+          : [...current, response.data];
+      });
       setAddons((current) =>
         current.map((a) =>
           a.addon_id === addon.addon_id
@@ -2169,7 +2941,6 @@ function AddonLinks({
             : a,
         ),
       );
-      onChanged?.();
     } catch (cause) {
       setLinks(prevLinks);
       setError(cause);
@@ -2177,6 +2948,22 @@ function AddonLinks({
       setBusy(false);
     }
   }
+
+  const productCategoryTitle = product.cat_id
+    ? categories.find((c) => c.cat_id === product.cat_id)?.cat_title
+    : null;
+  const inheritedAddons = addons.filter((a) => {
+    const scope = a.scope ?? 'products';
+    if (!a.is_active) return false;
+    if (scope === 'all') return true;
+    if (scope === 'categories' && product.cat_id) {
+      return (a.linked_category_ids ?? []).includes(product.cat_id);
+    }
+    return false;
+  });
+  const productScopedAddons = addons.filter(
+    (a) => (a.scope ?? 'products') === 'products',
+  );
 
   return (
     <Dialog
@@ -2186,182 +2973,72 @@ function AddonLinks({
       }}
     >
       <Notice error={error} />
-      <AlertBanner tone="info">
-        ربط إضافة غير مفعّلة بأول منتج يُفعّلها تلقائياً، وفك ربطها من آخر منتج
-        يُوقفها تلقائياً وينقلها لقائمة الإضافات غير المربوطة.
-      </AlertBanner>
       {loading ? (
         <Loading />
       ) : error && !addons.length ? null : !addons.length ? (
-        <Empty>أضف إضافات إلى القائمة أولًا.</Empty>
+        <Empty>أضف إضافات من صفحة «الإضافات» أولًا.</Empty>
       ) : (
-        <div className="link-list">
-          {addons.map((addon) => (
-            <div key={addon.addon_id}>
-              <Check
-                label={addon.addon_name + (!addon.is_active ? ' (متوقفة)' : '')}
-                checked={links.some(
-                  (link) => link.addon_id === addon.addon_id && link.is_active,
-                )}
-                disabled={busy}
-                onChange={(e) => toggle(addon, e.target.checked)}
-              />
-              <bdi>{money(addon.addon_price)}</bdi>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="actions">
-        <button
-          type="button"
-          className="button secondary"
-          disabled={busy}
-          onClick={onClose}
-        >
-          تم
-        </button>
-      </div>
-    </Dialog>
-  );
-}
-
-function AddonProductsDialog({
-  addon,
-  onClose,
-  onChanged,
-}: {
-  addon: Addon;
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [linkedIds, setLinkedIds] = useState<string[]>(
-    addon.linked_product_ids ?? [],
-  );
-  const [isActive, setIsActive] = useState<boolean>(addon.is_active);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      allPages<Product>('/restaurant/products', controller.signal),
-      allPages<Category>('/restaurant/categories', controller.signal),
-      allPages<Addon>('/restaurant/addons', controller.signal),
-    ])
-      .then(([prodRows, catRows, addonRows]) => {
-        if (controller.signal.aborted) return;
-        setProducts(prodRows);
-        setCategories(catRows);
-        const latest = addonRows.find((a) => a.addon_id === addon.addon_id);
-        if (latest) {
-          setLinkedIds(latest.linked_product_ids ?? []);
-          setIsActive(latest.is_active);
-        }
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(cause);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [addon.addon_id]);
-
-  async function toggleProduct(product: Product, checked: boolean) {
-    if (busy) return;
-    const previousLinked = linkedIds;
-    const previousActive = isActive;
-    const optimisticLinked = checked
-      ? [...new Set([...linkedIds, product.prod_id])]
-      : linkedIds.filter((id) => id !== product.prod_id);
-    setLinkedIds(optimisticLinked);
-    if (previousLinked.length === 0 && optimisticLinked.length > 0) {
-      setIsActive(true);
-    } else if (optimisticLinked.length === 0) {
-      setIsActive(false);
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await api.request<ProductAddon>(
-        '/restaurant/products/' + product.prod_id + '/addons/' + addon.addon_id,
-        { method: 'PUT', body: { is_active: checked } },
-      );
-      const nextLinked =
-        response.data.addon.linked_product_ids ?? optimisticLinked;
-      setLinkedIds(nextLinked);
-      setIsActive(response.data.addon.is_active);
-      onChanged();
-    } catch (cause) {
-      setLinkedIds(previousLinked);
-      setIsActive(previousActive);
-      setError(cause);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      title={'ربط الإضافة: ' + addon.addon_name}
-      onClose={() => {
-        if (!busy) onClose();
-      }}
-    >
-      <Notice error={error} />
-      {!loading &&
-        !error &&
-        (linkedIds.length === 0 ? (
-          <AlertBanner tone="warning">
-            هذه الإضافة غير مربوطة بأي منتج حالياً (غير مفعّلة). اختر منتجاً واحداً
-            على الأقل لتفعيلها تلقائياً.
-          </AlertBanner>
-        ) : linkedIds.length === 1 ? (
-          <AlertBanner tone="info">
-            مربوطة بمنتج واحد فقط ({isActive ? 'مفعّلة' : 'متوقفة'}). فك ربط هذا
-            المنتج سيُوقف الإضافة تلقائياً وينقلها لقائمة غير المربوطة.
-          </AlertBanner>
-        ) : (
-          <AlertBanner tone="success">
-            مربوطة حالياً بـ{' '}
-            {countArabic(linkedIds.length, 'منتج', 'منتجين', 'منتجات')} (
-            {isActive ? 'مفعّلة' : 'متوقفة'}).
-          </AlertBanner>
-        ))}
-      {loading ? (
-        <Loading />
-      ) : error && !products.length ? null : !products.length ? (
-        <Empty>أضف منتجات إلى القائمة أولاً للتمكن من ربط الإضافات بها.</Empty>
-      ) : (
-        <div>
-          {products.map((product) => {
-            const catTitle = product.cat_id
-              ? categories.find((c) => c.cat_id === product.cat_id)?.cat_title
-              : null;
-            const checked = linkedIds.includes(product.prod_id);
-            return (
-              <div key={product.prod_id} className="cat-link-row">
-                <div>
-                  <Check
-                    label={product.prod_name}
-                    checked={checked}
-                    disabled={busy}
-                    onChange={(e) => toggleProduct(product, e.target.checked)}
-                  />
-                  <span className="cat-link-meta">
-                    {catTitle ?? 'منتج غير مربوط بتصنيف'}
-                  </span>
-                </div>
-                <bdi>{money(product.price)}</bdi>
+        <>
+          {inheritedAddons.length > 0 && (
+            <div className="addon-inherited-box">
+              <div className="addon-inherited-head">
+                إضافات مُطبَّقة تلقائياً على هذا المنتج
               </div>
-            );
-          })}
-        </div>
+              <div className="addon-inherited-list">
+                {inheritedAddons.map((addon) => (
+                  <div key={addon.addon_id} className="addon-inherited-row">
+                    <span className="addon-inherited-name">
+                      <span>{addon.addon_name}</span>
+                      <span
+                        className={`addon-scope-tag ${(addon.scope ?? 'products') === 'all' ? 'is-all' : 'is-categories'}`}
+                        style={{ marginTop: 0 }}
+                      >
+                        {(addon.scope ?? 'products') === 'all'
+                          ? 'كل المطعم'
+                          : productCategoryTitle
+                            ? `تصنيف «${productCategoryTitle}»`
+                            : 'حسب التصنيف'}
+                      </span>
+                    </span>
+                    <bdi>{money(addon.addon_price)}</bdi>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {productScopedAddons.length > 0 ? (
+            <>
+              <h4 className="addon-links-section-title">
+                إضافات مخصصة لمنتجات محددة
+              </h4>
+              <div className="link-list">
+                {productScopedAddons.map((addon) => (
+                  <div key={addon.addon_id}>
+                    <Check
+                      label={
+                        addon.addon_name + (!addon.is_active ? ' (متوقفة)' : '')
+                      }
+                      checked={links.some(
+                        (link) =>
+                          link.addon_id === addon.addon_id && link.is_active,
+                      )}
+                      disabled={busy}
+                      onChange={(e) => toggle(addon, e.target.checked)}
+                    />
+                    <bdi>{money(addon.addon_price)}</bdi>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <AlertBanner tone="info">
+              كل الإضافات الحالية تُدار تلقائياً على مستوى المطعم أو التصنيفات.
+              لتخصيص إضافة لمنتج محدد فقط، اختر نطاق «منتجات محددة» من صفحة
+              «الإضافات».
+            </AlertBanner>
+          )}
+        </>
       )}
       <div className="actions">
         <button
