@@ -594,14 +594,15 @@ test('Feature 07 - Addons and Product Links Integration Tests', async (t) => {
       // 7. Customer cart uses category-scoped addon; moving product out invalidates it,
       //    and 1-click delete removes active cart_items AND cleans up empty parent carts.
       const addCartRes = await api()
-        .post('/api/v1/cart/items')
+        .post('/api/v1/customer/cart/items')
         .set('Authorization', bearer(customerToken))
         .send({
+          rest_id: restaurantAId,
           prod_id: newBurgerRes.body.data.prod_id,
           quantity: 1,
           addons: [{ addon_id: catAddonId, quantity: 1 }],
         });
-      assert.equal(addCartRes.status, 200);
+      assert.equal(addCartRes.status, 201);
       assert.equal(addCartRes.body.data.items.length, 1);
 
       // Moving newBurger out of Burgers into Drinks makes Burgers-only catAddon unavailable in cart
@@ -611,13 +612,10 @@ test('Feature 07 - Addons and Product Links Integration Tests', async (t) => {
         .send({ cat_id: drinksCatId });
       assert.equal(moveOutRes.status, 200);
       const cartAfterMove = await api()
-        .get('/api/v1/cart')
+        .get('/api/v1/customer/cart')
         .set('Authorization', bearer(customerToken));
       assert.equal(cartAfterMove.status, 200);
-      assert.equal(
-        cartAfterMove.body.data.items[0].addons[0].is_available,
-        false,
-      );
+      assert.equal(cartAfterMove.body.data.items[0].is_available, false);
 
       // Move back to Burgers and verify 1-click delete removes the cart_item AND empty parent cart row
       await api()
@@ -635,7 +633,7 @@ test('Feature 07 - Addons and Product Links Integration Tests', async (t) => {
       assert.equal(delCat.status, 200);
 
       const cartAfterDelete = await api()
-        .get('/api/v1/cart')
+        .get('/api/v1/customer/cart')
         .set('Authorization', bearer(customerToken));
       assert.equal(cartAfterDelete.status, 200);
       assert.equal(cartAfterDelete.body.data.items.length, 0);
