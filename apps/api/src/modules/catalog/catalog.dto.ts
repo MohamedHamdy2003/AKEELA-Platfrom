@@ -1,6 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -16,13 +18,20 @@ import {
 } from 'class-validator';
 import { Category } from './entities/category.entity';
 import { Product } from './entities/product.entity';
-import { Addon } from './entities/addon.entity';
+import { Addon, AddonScope } from './entities/addon.entity';
 import { ProductAddon } from './entities/product-addon.entity';
 import { Offer } from './entities/offer.entity';
 import { PaginationQuery } from '../users/admin.dto';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
+
+const trimStringArray = ({ value }: { value: unknown }) =>
+  Array.isArray(value)
+    ? value.map((item) => (typeof item === 'string' ? item.trim() : item))
+    : value;
+
+const ADDON_SCOPES: AddonScope[] = ['all', 'categories', 'products'];
 
 export class CreateCategoryDto {
   @ApiProperty({
@@ -345,6 +354,22 @@ export class ListRestaurantProductsQuery extends ListProductsQuery {
     message: 'unlinked must be either "true" or "false".',
   })
   unlinked?: 'true' | 'false';
+
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Optional case-insensitive and Arabic-normalized search term matched against product name.',
+    nullable: true,
+    maxLength: 150,
+    required: false,
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString({ message: 'Enter the search term as text.' })
+  @MaxLength(150, {
+    message: 'Search term must be 150 characters or fewer.',
+  })
+  search?: string;
 }
 
 export interface ProductResponse {
@@ -413,8 +438,65 @@ export class CreateAddonDto {
   addon_price!: string;
 
   @ApiProperty({
+    type: 'string',
+    enum: ADDON_SCOPES,
+    description:
+      'Addon availability scope: "all" (every active product in the restaurant), "categories" (all products inside linked categories, auto-inherited by new products), or "products" (specific linked products). Defaults to "products" when omitted.',
+    example: 'categories',
+    required: false,
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(ADDON_SCOPES, {
+    message: 'Scope must be one of "all", "categories", or "products".',
+  })
+  scope?: AddonScope;
+
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'string', pattern: '^[1-9]\\d{0,18}$' },
+    description:
+      'Owned category IDs when scope is "categories". Products inside these categories inherit this addon automatically.',
+    example: ['100'],
+    required: false,
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @Transform(trimStringArray)
+  @IsArray({ message: 'category_ids must be a list of category IDs.' })
+  @ArrayMaxSize(200, {
+    message: 'Select at most 200 categories for one addon.',
+  })
+  @IsString({ each: true, message: 'Each category ID must be text.' })
+  @Matches(/^[1-9]\d{0,18}$/, {
+    each: true,
+    message: 'Each category ID must be a positive integer.',
+  })
+  category_ids?: string[];
+
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'string', pattern: '^[1-9]\\d{0,18}$' },
+    description:
+      'Owned product IDs when scope is "products". Creates active product links atomically on creation.',
+    example: ['200'],
+    required: false,
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @Transform(trimStringArray)
+  @IsArray({ message: 'product_ids must be a list of product IDs.' })
+  @ArrayMaxSize(500, {
+    message: 'Select at most 500 products for one addon.',
+  })
+  @IsString({ each: true, message: 'Each product ID must be text.' })
+  @Matches(/^[1-9]\d{0,18}$/, {
+    each: true,
+    message: 'Each product ID must be a positive integer.',
+  })
+  product_ids?: string[];
+
+  @ApiProperty({
     type: 'boolean',
-    description: 'is active.',
+    description:
+      'Whether the addon is active. Defaults to true when scoped (all, or >=1 category/product), or false when unlinked.',
     nullable: true,
     required: false,
   })
@@ -456,6 +538,59 @@ export class UpdateAddonDto {
   })
   addon_price?: string;
 
+  @ApiProperty({
+    type: 'string',
+    enum: ADDON_SCOPES,
+    description:
+      'Updated addon availability scope: "all", "categories", or "products".',
+    required: false,
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(ADDON_SCOPES, {
+    message: 'Scope must be one of "all", "categories", or "products".',
+  })
+  scope?: AddonScope;
+
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'string', pattern: '^[1-9]\\d{0,18}$' },
+    description:
+      'Replaces the linked owned category IDs when effective scope is "categories".',
+    required: false,
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @Transform(trimStringArray)
+  @IsArray({ message: 'category_ids must be a list of category IDs.' })
+  @ArrayMaxSize(200, {
+    message: 'Select at most 200 categories for one addon.',
+  })
+  @IsString({ each: true, message: 'Each category ID must be text.' })
+  @Matches(/^[1-9]\d{0,18}$/, {
+    each: true,
+    message: 'Each category ID must be a positive integer.',
+  })
+  category_ids?: string[];
+
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'string', pattern: '^[1-9]\\d{0,18}$' },
+    description:
+      'Replaces the linked owned product IDs when effective scope is "products".',
+    required: false,
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @Transform(trimStringArray)
+  @IsArray({ message: 'product_ids must be a list of product IDs.' })
+  @ArrayMaxSize(500, {
+    message: 'Select at most 500 products for one addon.',
+  })
+  @IsString({ each: true, message: 'Each product ID must be text.' })
+  @Matches(/^[1-9]\d{0,18}$/, {
+    each: true,
+    message: 'Each product ID must be a positive integer.',
+  })
+  product_ids?: string[];
+
   @ApiProperty({ type: 'boolean', description: 'is active.', required: false })
   @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsBoolean({ message: 'is_active must be true or false.' })
@@ -465,11 +600,25 @@ export class UpdateAddonDto {
 export class ListAddonsQuery extends PaginationQuery {
   @ApiProperty({
     type: 'string',
+    enum: ADDON_SCOPES,
+    nullable: true,
+    required: false,
+    description:
+      'Optional filter by addon scope: "all", "categories", or "products".',
+  })
+  @IsOptional()
+  @IsIn(ADDON_SCOPES, {
+    message: 'scope must be one of "all", "categories", or "products".',
+  })
+  scope?: AddonScope;
+
+  @ApiProperty({
+    type: 'string',
     enum: ['true', 'false'],
     nullable: true,
     required: false,
     description:
-      'Filter by product link state: true returns unlinked inactive addons only, false returns addons linked to at least one product.',
+      'Filter by link/scope readiness: true returns addons with zero linked targets, false returns scoped/linked addons (including scope="all").',
   })
   @IsOptional()
   @IsIn(['true', 'false'], {
@@ -495,7 +644,9 @@ export interface AddonResponse {
   rest_id: string;
   addon_name: string;
   addon_price: string;
+  scope: AddonScope;
   is_active: boolean;
+  linked_category_ids: string[];
   linked_product_ids: string[];
   created_at: string;
   updated_at: string;
@@ -504,13 +655,16 @@ export interface AddonResponse {
 export function serializeAddon(
   a: Addon,
   linkedProductIds: string[] = [],
+  linkedCategoryIds: string[] = [],
 ): AddonResponse {
   return {
     addon_id: a.addon_id.toString(),
     rest_id: a.rest_id.toString(),
     addon_name: a.addon_name,
     addon_price: a.addon_price,
+    scope: a.scope ?? 'products',
     is_active: Boolean(a.is_active),
+    linked_category_ids: linkedCategoryIds,
     linked_product_ids: linkedProductIds,
     created_at:
       a.created_at instanceof Date
@@ -537,13 +691,14 @@ export function serializeProductAddon(
   pa: ProductAddon,
   addon: Addon,
   linkedProductIds: string[] = [],
+  linkedCategoryIds: string[] = [],
 ): ProductAddonResponse {
   return {
     rest_id: pa.rest_id.toString(),
     prod_id: pa.prod_id.toString(),
     addon_id: pa.addon_id.toString(),
     is_active: Boolean(pa.is_active),
-    addon: serializeAddon(addon, linkedProductIds),
+    addon: serializeAddon(addon, linkedProductIds, linkedCategoryIds),
     created_at:
       pa.created_at instanceof Date
         ? pa.created_at.toISOString()

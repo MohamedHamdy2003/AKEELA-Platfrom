@@ -2,8 +2,6 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, MailCheck, MapPin, Store } from 'lucide-react';
 import logo from '@akeela/brand/logo.png';
 import logoWebp from '@akeela/brand/logo.webp';
-import botanical from '@akeela/brand/botanical.png';
-import botanicalWebp from '@akeela/brand/botanical.webp';
 import {
   normalizeOtpDigits,
   translateFieldReason,
@@ -222,25 +220,32 @@ export function Auth({
                 : '')
           }
         >
-          <picture>
-            <source srcSet={logoWebp} type="image/webp" />
-            <img
-              className="mobile-brand"
-              src={logo}
-              alt="أكيلة"
-              width="120"
-              height="110"
-              decoding="async"
-            />
-          </picture>
-          <h1>{titles[mode]}</h1>
-          {mode !== 'login' && (
-            <p className="auth-subtitle">
-              {mode === 'register'
-                ? 'بياناتك وبيانات مطعمك، لبداية جديدة.'
-                : 'خطوة بسيطة للحفاظ على أمان حسابك.'}
-            </p>
-          )}
+          <header className="auth-header">
+            <picture className="auth-brand-mark">
+              <source srcSet={logoWebp} type="image/webp" />
+              <img
+                className="mobile-brand"
+                src={logo}
+                alt="أكيلة"
+                width="84"
+                height="77"
+                decoding="sync"
+                fetchPriority="high"
+              />
+            </picture>
+            <span className="auth-portal-badge">
+              <Store size={13} strokeWidth={2} aria-hidden="true" />
+              بوابة المطاعم
+            </span>
+            <h1>{titles[mode]}</h1>
+            {mode !== 'login' && (
+              <p className="auth-subtitle">
+                {mode === 'register'
+                  ? 'بياناتك وبيانات مطعمك، لبداية جديدة.'
+                  : 'خطوة بسيطة للحفاظ على أمان حسابك.'}
+              </p>
+            )}
+          </header>
           <Notice error={error}>
             {duplicateAccount
               ? 'البريد الإلكتروني أو رقم الهاتف مستخدم بالفعل. سجّل الدخول إذا كان لديك حساب، أو أكّد بريدك إذا لم تؤكده بعد. لإنشاء حساب جديد، استخدم بريدًا ورقم هاتف غير مسجّلين.'
@@ -530,35 +535,10 @@ export function Auth({
             )}
           </div>
         </div>
+        <footer className="auth-footer">
+          منصة AKEELA · بوابة شركاء المطاعم
+        </footer>
       </section>
-      <aside className="auth-brand">
-        <picture>
-          <source srcSet={logoWebp} type="image/webp" />
-          <img
-            className="auth-logo"
-            src={logo}
-            alt="أكيلة — AKEELA"
-            width={150}
-            height={160}
-            decoding="async"
-            fetchPriority="high"
-          />
-        </picture>
-        <h2>مساحة هادئة ليومٍ حافل.</h2>
-        <p>من قائمة الطعام إلى آخر طلب.</p>
-        <picture>
-          <source srcSet={botanicalWebp} type="image/webp" />
-          <img
-            className="botanical"
-            src={botanical}
-            alt=""
-            width={960}
-            height={960}
-            loading="lazy"
-            decoding="async"
-          />
-        </picture>
-      </aside>
     </main>
   );
 }

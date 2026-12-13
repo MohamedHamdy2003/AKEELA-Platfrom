@@ -87,7 +87,7 @@ before(async () => {
 
   await db.runMigrations({ transaction: 'all' });
   await db.query(
-    'TRUNCATE device_tokens, order_item_addons, order_items, orders, cart_item_addons, cart_items, carts, delivery_drivers, offers, product_addons, addons, products, categories, customer_addresses, auth_sessions, auth_challenges, admin_profiles, delivery_company_profiles, restaurant_profiles, customer_profiles, users RESTART IDENTITY',
+    'TRUNCATE device_tokens, order_item_addons, order_items, orders, cart_item_addons, cart_items, carts, delivery_drivers, offers, category_addons, product_addons, addons, products, categories, customer_addresses, auth_sessions, auth_challenges, admin_profiles, delivery_company_profiles, restaurant_profiles, customer_profiles, users RESTART IDENTITY',
   );
 
   // 1. Register & verify Customer
@@ -387,6 +387,95 @@ test('Features 05 & 06 - Categories and Products Integration Tests', async (t) =
     assert.equal(prod1Res.body.data.rest_id, restaurantAId);
     prodA1Id = prod1Res.body.data.prod_id;
 
+    // 1b. Duplicate product name in same restaurant & same category (case/spacing normalized) returns 409
+    const dupProdRes = await api()
+      .post('/api/v1/restaurant/products')
+      .set('Authorization', bearer(restaurantAToken))
+      .send({
+        cat_id: catA1Id,
+        prod_name: '  cheeseburger  ',
+        price: '90.00',
+      });
+    assert.equal(dupProdRes.status, 409);
+    assert.equal(dupProdRes.body.error.code, 'CONFLICT');
+    assert.ok(Array.isArray(dupProdRes.body.error.fields?.prod_name));
+
+    // 1c. Same product name in a DIFFERENT category of the same restaurant is allowed
+    const sameNameOtherCat = await api()
+      .post('/api/v1/restaurant/products')
+      .set('Authorization', bearer(restaurantAToken))
+      .send({
+        cat_id: catA2Id,
+        prod_name: 'Cheeseburger',
+        price: '90.00',
+      });
+    assert.equal(sameNameOtherCat.status, 201);
+    const sameNameOtherCatId = sameNameOtherCat.body.data.prod_id as string;
+
+    // 1d. Moving that product into catA1 (which already has Cheeseburger) returns 409
+    const dupMoveRes = await api()
+      .patch(`/api/v1/restaurant/products/${sameNameOtherCatId}`)
+      .set('Authorization', bearer(restaurantAToken))
+      .send({ cat_id: catA1Id });
+    assert.equal(dupMoveRes.status, 409);
+    assert.equal(dupMoveRes.body.error.code, 'CONFLICT');
+
+    // Clean up extra product so downstream list counts stay deterministic
+    await api()
+      .patch(`/api/v1/restaurant/products/${sameNameOtherCatId}`)
+      .set('Authorization', bearer(restaurantAToken))
+      .send({ cat_id: null });
+    await api()
+      .delete(`/api/v1/restaurant/products/${sameNameOtherCatId}`)
+      .set('Authorization', bearer(restaurantAToken));
+
+    // 1e. Same product name in a DIFFERENT restaurant is allowed
+    const sameNameOtherRest = await api()
+      .post('/api/v1/restaurant/products')
+      .set('Authorization', bearer(restaurantBToken))
+      .send({
+        cat_id: catB1Id,
+        prod_name: 'Cheeseburger',
+        price: '80.00',
+      });
+    assert.equal(sameNameOtherRest.status, 201);
+
+    // 1f. Arabic variants & extra internal whitespace normalize as duplicate inside same category
+    const arabicProd = await api()
+      .post('/api/v1/restaurant/products')
+      .set('Authorization', bearer(restaurantBToken))
+      .send({
+        cat_id: catB1Id,
+        prod_name: 'أرز بسمتي بالخلطة',
+        price: '55.00',
+      });
+    assert.equal(arabicProd.status, 201);
+    const arabicDup = await api()
+      .post('/api/v1/restaurant/products')
+      .set('Authorization', bearer(restaurantBToken))
+      .send({
+        cat_id: catB1Id,
+        prod_name: 'ارز  بسمتي  بالخلطه',
+        price: '55.00',
+      });
+    assert.equal(arabicDup.status, 409);
+    assert.equal(arabicDup.body.error.code, 'CONFLICT');
+
+    // 1g. Renaming a product to collide with another product in the same category returns 409
+    const renameConflict = await api()
+      .patch(`/api/v1/restaurant/products/${arabicProd.body.data.prod_id}`)
+      .set('Authorization', bearer(restaurantBToken))
+      .send({ prod_name: 'CHEESEBURGER' });
+    assert.equal(renameConflict.status, 409);
+    assert.equal(renameConflict.body.error.code, 'CONFLICT');
+
+    // 1h. Updating a product's own casing in place succeeds (no self-conflict)
+    const selfRename = await api()
+      .patch(`/api/v1/restaurant/products/${prodA1Id}`)
+      .set('Authorization', bearer(restaurantAToken))
+      .send({ prod_name: 'Cheeseburger' });
+    assert.equal(selfRename.status, 200);
+
     // 2. Create product with invalid category (from Restaurant B) returns 404
     const badCatRes = await api()
       .post('/api/v1/restaurant/products')
@@ -434,6 +523,20 @@ test('Features 05 & 06 - Categories and Products Integration Tests', async (t) =
     assert.equal(filteredRes.status, 200);
     assert.equal(filteredRes.body.data.length, 1);
     assert.equal(filteredRes.body.data[0].prod_id, prodA1Id);
+
+    // 6b. List products filtered by search query (case-insensitive substring match on prod_name)
+    const searchedRes = await api()
+      .get('/api/v1/restaurant/products?search=BURGER')
+      .set('Authorization', bearer(restaurantAToken));
+    assert.equal(searchedRes.status, 200);
+    assert.equal(searchedRes.body.data.length, 1);
+    assert.equal(searchedRes.body.data[0].prod_id, prodA1Id);
+
+    const noMatchRes = await api()
+      .get('/api/v1/restaurant/products?search=does-not-exist')
+      .set('Authorization', bearer(restaurantAToken));
+    assert.equal(noMatchRes.status, 200);
+    assert.equal(noMatchRes.body.data.length, 0);
 
     // Filter with other restaurant's category returns 404
     const badFilter = await api()
@@ -557,6 +660,27 @@ test('Features 05 & 06 - Categories and Products Integration Tests', async (t) =
         [draftId],
       );
 
+      // 7b. Linking an unlinked product whose name already exists in the target category returns 409
+      const unlinkedDupRes = await api()
+        .post('/api/v1/restaurant/products')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({
+          cat_id: null,
+          prod_name: '  cheeseburger ',
+          price: '80.00',
+        });
+      assert.equal(unlinkedDupRes.status, 201);
+      const unlinkedDupId = unlinkedDupRes.body.data.prod_id as string;
+      const blockedLink = await api()
+        .patch(`/api/v1/restaurant/products/${unlinkedDupId}`)
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_id: catA1Id });
+      assert.equal(blockedLink.status, 409);
+      assert.equal(blockedLink.body.error.code, 'CONFLICT');
+      await api()
+        .delete(`/api/v1/restaurant/products/${unlinkedDupId}`)
+        .set('Authorization', bearer(restaurantAToken));
+
       // 8. Linking an unlinked product to a category auto-activates it
       const linkDraft = await api()
         .patch(`/api/v1/restaurant/products/${draftId}`)
@@ -664,4 +788,26 @@ test('concurrent normalized category titles remain unique', async () => {
     ),
   );
   assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+});
+
+test('concurrent normalized product names in the same category remain unique', async () => {
+  const catRes = await api()
+    .post('/api/v1/restaurant/categories')
+    .set('Authorization', bearer(restaurantAToken))
+    .send({ cat_title: 'Race Category' });
+  assert.equal(catRes.status, 201);
+  const raceCatId = catRes.body.data.cat_id as string;
+
+  const results = await Promise.all(
+    ['شاورما  فراخ', 'شاورما فراخ'].map((prod_name) =>
+      api()
+        .post('/api/v1/restaurant/products')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_id: raceCatId, prod_name, price: '70.00' }),
+    ),
+  );
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+  const conflict = results.find((r) => r.status === 409);
+  assert.equal(conflict?.body.error.code, 'CONFLICT');
+  assert.ok(Array.isArray(conflict?.body.error.fields?.prod_name));
 });

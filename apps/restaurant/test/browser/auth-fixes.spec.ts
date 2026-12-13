@@ -58,6 +58,17 @@ for (const viewport of [
       if (message.type() === 'error') errors.push(message.text());
     });
     await page.goto('/');
+    await expect(page.locator('.auth-brand')).toHaveCount(0);
+    await expect(page.locator('.botanical')).toHaveCount(0);
+    const loginCard = page.locator('.auth-form');
+    const loginBox = (await loginCard.boundingBox())!;
+    expect(
+      Math.abs(loginBox.x + loginBox.width / 2 - viewport.width / 2),
+    ).toBeLessThan(2);
+    if (viewport.width >= 1024) {
+      expect(loginBox.width).toBeLessThanOrEqual(442);
+      expect(loginBox.width).toBeGreaterThanOrEqual(400);
+    }
     await page.getByLabel('كلمة المرور', { exact: true }).fill('Password123');
     await expectEyeCentered(page);
     await page.getByRole('button', { name: 'إظهار كلمة المرور' }).click();
@@ -75,6 +86,16 @@ for (const viewport of [
     await page
       .getByRole('button', { name: 'إنشاء حساب مطعم', exact: true })
       .click();
+    const regBox = (await page
+      .locator('.auth-form.registration')
+      .boundingBox())!;
+    expect(
+      Math.abs(regBox.x + regBox.width / 2 - viewport.width / 2),
+    ).toBeLessThan(2);
+    if (viewport.width >= 1024) {
+      expect(regBox.width).toBeLessThanOrEqual(682);
+      expect(regBox.width).toBeGreaterThanOrEqual(640);
+    }
     await expect(page.getByLabel('خط الطول')).toHaveValue('32.2723000');
     await expect(page.getByLabel('خط العرض')).toHaveValue('30.5965000');
     await expect(page.getByLabel('عنوان الاستلام')).toHaveCount(0);

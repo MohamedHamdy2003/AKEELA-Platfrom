@@ -71,10 +71,20 @@ test('desktop: identity, orders, details, acceptance and contract-safe category 
     path: join(tmpdir(), 'akeela-product.png'),
   });
   await page.getByLabel('اسم المنتج').fill('برجر');
-  await page
-    .getByRole('combobox', { name: 'التصنيف', exact: true })
-    .last()
-    .selectOption('100');
+  const productCategoryBox = page
+    .getByRole('dialog')
+    .getByRole('combobox', { name: 'التصنيف', exact: true });
+  await productCategoryBox.click();
+  await expect(page.getByRole('listbox', { name: 'التصنيف' })).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(tmpdir(), 'akeela-product-category-open.png'),
+  });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox', { name: 'التصنيف' })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await productCategoryBox.click();
+  await page.locator('[role="option"][data-value="100"]').click();
   await page.getByLabel('السعر بالجنيه المصري').fill('100.00');
   await page.getByRole('button', { name: 'حفظ المنتج' }).click();
   expect(
@@ -312,9 +322,8 @@ test('offers use Cairo dates and decimal strings; orders filter only supported s
   expect(Math.abs(rstResetBox!.height - rstDayBox!.height)).toBeLessThanOrEqual(
     1,
   );
-  await page
-    .getByRole('combobox', { name: 'الحالة', exact: true })
-    .selectOption('Accepted');
+  await page.getByRole('combobox', { name: 'الحالة', exact: true }).click();
+  await page.locator('[role="option"][data-value="Accepted"]').click();
   await expect(page.getByRole('row')).toHaveCount(2);
   await expect(
     page.getByRole('cell', { name: '#1083', exact: true }),
@@ -430,6 +439,7 @@ test('restaurant analytics page supports ranges, chart toggles, menu insights, a
 test('catalog swap ordering, category details with move/unlink/delete, and unlinked products/addons pools', async ({
   page,
 }) => {
+  test.slow();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
@@ -460,8 +470,9 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
   const swapSelect = page.getByRole('combobox', {
     name: 'ترتيب العرض (تبديل مع تصنيف موجود)',
   });
-  await expect(swapSelect).toHaveValue('3');
-  await swapSelect.selectOption('1');
+  await expect(swapSelect).toHaveAttribute('data-value', '3');
+  await swapSelect.click();
+  await page.locator('[role="option"][data-value="1"]').click();
   await page.getByRole('button', { name: 'حفظ التصنيف', exact: true }).click();
 
   const catRows = page.locator('tbody tr');
@@ -475,18 +486,24 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
   await page.getByRole('button', { name: 'إضافة منتج', exact: true }).click();
   await page.getByLabel('اسم المنتج').fill('شاورما فراخ');
   await page
+    .getByRole('dialog')
     .getByRole('combobox', { name: 'التصنيف', exact: true })
-    .last()
-    .selectOption('100');
+    .click();
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(tmpdir(), 'akeela-product-category-multi-open.png'),
+  });
+  await page.locator('[role="option"][data-value="100"]').click();
   await page.getByLabel('السعر بالجنيه المصري').fill('85.00');
   await page.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
 
   await page.getByRole('button', { name: 'إضافة منتج', exact: true }).click();
   await page.getByLabel('اسم المنتج').fill('برجر كلاسيك');
   await page
+    .getByRole('dialog')
     .getByRole('combobox', { name: 'التصنيف', exact: true })
-    .last()
-    .selectOption('100');
+    .click();
+  await page.locator('[role="option"][data-value="100"]').click();
   await page.getByLabel('السعر بالجنيه المصري').fill('110.00');
   await page.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
 
@@ -496,6 +513,48 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
   await expect(page.getByLabel('متاح للطلب')).toBeDisabled();
   await page.getByLabel('السعر بالجنيه المصري').fill('35.00');
   await page.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
+
+  // 2b. Verify pool count badges + left-aligned product name search bar aligned on the same row as category filter
+  const poolGroup = page.getByRole('group', {
+    name: 'تصفية المنتجات حسب الربط',
+  });
+  await expect(
+    poolGroup.getByRole('button', { name: /كل المنتجات/ }),
+  ).toContainText('3');
+  await expect(
+    poolGroup.getByRole('button', { name: /مربوطة بتصنيف/ }),
+  ).toContainText('2');
+  await expect(
+    poolGroup.getByRole('button', { name: /غير مربوطة \(غير مفعّلة\)/ }),
+  ).toContainText('1');
+  const searchInput = page.getByRole('searchbox', {
+    name: 'بحث في المنتجات',
+    exact: true,
+  });
+  const toolbarCatFilter = page.getByRole('combobox', {
+    name: 'التصنيف',
+    exact: true,
+  });
+  await expect(searchInput).toBeVisible();
+  const [searchBox, catBox] = await Promise.all([
+    searchInput.boundingBox(),
+    toolbarCatFilter.boundingBox(),
+  ]);
+  expect(searchBox && catBox).toBeTruthy();
+  expect(Math.abs(searchBox!.y - catBox!.y)).toBeLessThanOrEqual(2);
+  expect(searchBox!.x).toBeLessThan(catBox!.x);
+  await toolbarCatFilter.click();
+  await expect(page.getByRole('listbox', { name: 'التصنيف' })).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(tmpdir(), 'akeela-products-toolbar-search-filter.png'),
+  });
+  await page.keyboard.press('Escape');
+  await searchInput.fill('شاورما');
+  await expect(page.getByRole('row', { name: /شاورما فراخ/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /برجر كلاسيك/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'مسح البحث', exact: true }).click();
+  await expect(page.getByRole('row', { name: /برجر كلاسيك/ })).toBeVisible();
 
   // 3. Category Details: disabled Delete until products moved/unlinked, then unlocked!
   await page.getByRole('button', { name: 'التصنيفات', exact: true }).click();
@@ -554,7 +613,8 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
     .click();
   await page
     .getByRole('combobox', { name: 'التصنيف المستهدف', exact: true })
-    .selectOption('101');
+    .click();
+  await page.locator('[role="option"][data-value="101"]').click();
   await page.getByRole('button', { name: 'نقل المنتج', exact: true }).click();
   await expect(page.getByRole('row', { name: /شاورما فراخ/ })).toHaveCount(0);
 
@@ -581,7 +641,8 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
   // 4. Unlinked Products Pool: link auto-activates, delete permanently deletes
   await page.getByRole('button', { name: 'المنتجات', exact: true }).click();
   await page
-    .getByRole('button', { name: 'غير مربوطة (غير مفعّلة)', exact: true })
+    .getByRole('group', { name: 'تصفية المنتجات حسب الربط' })
+    .getByRole('button', { name: /غير مربوطة \(غير مفعّلة\)/ })
     .click();
   await expect(page.getByRole('row', { name: /برجر كلاسيك/ })).toBeVisible();
   await expect(page.getByRole('row', { name: /بطاطس مقرمشة/ })).toBeVisible();
@@ -597,7 +658,8 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
     .click();
   await page
     .getByRole('combobox', { name: 'التصنيف المستهدف', exact: true })
-    .selectOption('101');
+    .click();
+  await page.locator('[role="option"][data-value="101"]').click();
   await page
     .getByRole('button', { name: 'ربط وتفعيل المنتج', exact: true })
     .click();
@@ -615,55 +677,120 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
     page.getByText('لا توجد منتجات غير مربوطة حالياً.'),
   ).toBeVisible();
 
-  // 5. Addons Pool: starts unlinked/inactive -> link auto-activates -> delete blocked while linked -> unlink -> delete
+  // 5. Smart Addon Scopes: restaurant-wide ('all'), category-scoped ('categories'), product-scoped ('products'), inherited preview, and 1-click delete
   await page.getByRole('button', { name: 'الإضافات', exact: true }).click();
-  await page.getByRole('button', { name: 'إضافة إضافة', exact: true }).click();
-  await expect(page.getByLabel('مفعّل')).toBeDisabled();
-  await page.getByLabel('اسم الإضافة').fill('صوص ثومية');
-  await page.getByLabel('السعر بالجنيه المصري').fill('15.00');
-  await page.getByRole('button', { name: 'حفظ الإضافة', exact: true }).click();
 
-  await expect(page.getByRole('row', { name: /صوص ثومية/ })).toContainText(
-    'متوقف',
-  );
-  await page
-    .getByRole('row', { name: /صوص ثومية/ })
-    .getByRole('button', { name: 'ربط بمنتجات', exact: true })
+  // 5a. Restaurant-wide addon (default scope = 'all', active immediately!)
+  await page.getByRole('button', { name: 'إضافة إضافة', exact: true }).click();
+  let addonDialog = page.getByRole('dialog');
+  await expect(addonDialog.getByLabel('مفعّل')).toBeChecked();
+  await expect(addonDialog.getByLabel('مفعّل')).toBeEnabled();
+  await addonDialog.getByLabel('اسم الإضافة').fill('صوص ثومية');
+  await addonDialog.getByLabel('السعر بالجنيه المصري').fill('15.00');
+  await addonDialog
+    .getByRole('button', { name: 'حفظ الإضافة', exact: true })
     .click();
-  await page.getByLabel('برجر كلاسيك').check();
-  await page.getByRole('button', { name: 'تم', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('row', { name: /صوص ثومية/ })).toContainText(
     'مفعّل',
   );
   await expect(page.getByRole('row', { name: /صوص ثومية/ })).toContainText(
+    'كل منتجات المطعم',
+  );
+
+  // 5b. Category-scoped addon (select "المشويات" chip inline -> active immediately!)
+  await page.getByRole('button', { name: 'إضافة إضافة', exact: true }).click();
+  addonDialog = page.getByRole('dialog');
+  await addonDialog.getByLabel('اسم الإضافة').fill('صوص شيدر');
+  await addonDialog.getByLabel('السعر بالجنيه المصري').fill('20.00');
+  await addonDialog
+    .getByRole('group', { name: 'نطاق ظهور الإضافة' })
+    .getByRole('button', { name: /تصنيفات محددة/ })
+    .click();
+  await expect(addonDialog.getByLabel('مفعّل')).toBeDisabled();
+  await addonDialog.getByRole('button', { name: /المشويات/ }).click();
+  await expect(addonDialog.getByLabel('مفعّل')).toBeChecked();
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-smart-addon-modal-categories.png'),
+    animations: 'disabled',
+  });
+  await addonDialog
+    .getByRole('button', { name: 'حفظ الإضافة', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /صوص شيدر/ })).toContainText(
+    'المشويات',
+  );
+
+  // 5c. Product-scoped addon (grouped product picker)
+  await page.getByRole('button', { name: 'إضافة إضافة', exact: true }).click();
+  addonDialog = page.getByRole('dialog');
+  await addonDialog.getByLabel('اسم الإضافة').fill('خبز محمص');
+  await addonDialog.getByLabel('السعر بالجنيه المصري').fill('10.00');
+  await addonDialog
+    .getByRole('group', { name: 'نطاق ظهور الإضافة' })
+    .getByRole('button', { name: /منتجات محددة/ })
+    .click();
+  await addonDialog.getByLabel('برجر كلاسيك').check();
+  await addonDialog
+    .getByRole('button', { name: 'حفظ الإضافة', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /خبز محمص/ })).toContainText(
     'مربوطة بـ 1 منتج',
   );
 
-  // Linked addon cannot be deleted in Edit modal
-  await page
-    .getByRole('row', { name: /صوص ثومية/ })
-    .getByRole('button', { name: 'تعديل', exact: true })
-    .click();
-  await expect(
-    page.getByRole('button', { name: 'مسح الإضافة نهائياً', exact: true }),
-  ).toBeDisabled();
   await page.screenshot({
-    path: join(tmpdir(), 'akeela-catalog-addon-edit.png'),
+    path: join(tmpdir(), 'akeela-smart-addons-list.png'),
     animations: 'disabled',
   });
-  await page
-    .getByRole('button', { name: 'إدارة ربط المنتجات', exact: true })
-    .click();
-  await page.getByLabel('برجر كلاسيك').uncheck();
-  await page.getByRole('button', { name: 'تم', exact: true }).click();
 
-  // Now unlinked & inactive -> permanently delete
+  // Verify scope toggle bar counts (3 total: 1 all, 1 categories, 1 products)
+  const addonScopeGroup = page.getByRole('group', {
+    name: 'تصفية الإضافات حسب النطاق',
+  });
+  await expect(
+    addonScopeGroup.getByRole('button', { name: /كل الإضافات/ }),
+  ).toContainText('3');
+  await expect(
+    addonScopeGroup.getByRole('button', { name: /كل المطعم/ }),
+  ).toContainText('1');
+  await expect(
+    addonScopeGroup.getByRole('button', { name: /حسب التصنيف/ }),
+  ).toContainText('1');
+  await expect(
+    addonScopeGroup.getByRole('button', { name: /حسب المنتج/ }),
+  ).toContainText('1');
+
+  await addonScopeGroup.getByRole('button', { name: /حسب التصنيف/ }).click();
+  await expect(page.getByRole('row', { name: /صوص شيدر/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /صوص ثومية/ })).toHaveCount(0);
+  await addonScopeGroup.getByRole('button', { name: /كل الإضافات/ }).click();
+
+  // 5d. Verify Product "إضافات المنتج" dialog displays inherited restaurant-wide & category addons
+  await page.getByRole('button', { name: 'المنتجات', exact: true }).click();
   await page
-    .getByRole('button', { name: 'غير مربوطة (غير مفعّلة)', exact: true })
+    .getByRole('row', { name: /برجر كلاسيك/ })
+    .getByRole('button', { name: 'إضافات برجر كلاسيك', exact: true })
     .click();
-  await expect(page.getByRole('row', { name: /صوص ثومية/ })).toContainText(
-    'متوقف',
+  const prodAddonsDialog = page.getByRole('dialog');
+  await expect(prodAddonsDialog).toContainText(
+    'إضافات مُطبَّقة تلقائياً على هذا المنتج',
   );
+  await expect(prodAddonsDialog).toContainText('صوص ثومية');
+  await expect(prodAddonsDialog).toContainText('صوص شيدر');
+  await expect(prodAddonsDialog.getByLabel('خبز محمص')).toBeChecked();
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-smart-addon-product-inherited.png'),
+    animations: 'disabled',
+  });
+  await prodAddonsDialog
+    .getByRole('button', { name: 'تم', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // 5e. 1-click delete works directly on active scoped addons
+  await page.getByRole('button', { name: 'الإضافات', exact: true }).click();
   await page
     .getByRole('row', { name: /صوص ثومية/ })
     .getByRole('button', { name: 'مسح صوص ثومية', exact: true })
@@ -671,9 +798,7 @@ test('catalog swap ordering, category details with move/unlink/delete, and unlin
   await page
     .getByRole('button', { name: 'مسح الإضافة نهائياً', exact: true })
     .click();
-  await expect(
-    page.getByText('لا توجد إضافات غير مربوطة حالياً.'),
-  ).toBeVisible();
+  await expect(page.getByRole('row', { name: /صوص ثومية/ })).toHaveCount(0);
 
   // 6. Mobile responsive overflow check
   await page.setViewportSize({ width: 390, height: 844 });
@@ -771,4 +896,169 @@ test('analytics navbar brand, compact open/closed bar, alerts+range toolbar, and
   expect(
     writes.filter((w) => w.path === '/restaurant/profile').map((w) => w.body),
   ).toEqual([{ is_active: false }, { is_active: true }]);
+});
+
+test('products reject duplicate names inside the same category but allow them across different categories', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await setup(page);
+  await login(page);
+
+  // Add a second category so we can test cross-category creation and move conflict
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'التصنيفات', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'إضافة تصنيف', exact: true }).click();
+  await page.getByLabel('اسم التصنيف', { exact: true }).fill('المشويات');
+  await page.getByRole('button', { name: 'حفظ التصنيف', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Create initial product inside "السندويتشات"
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'المنتجات', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'إضافة منتج', exact: true }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('اسم المنتج').fill('شاورما فراخ');
+  await dialog.getByRole('combobox', { name: 'التصنيف', exact: true }).click();
+  await page.locator('[role="option"][data-value="100"]').click();
+  await dialog.getByLabel('السعر بالجنيه المصري').fill('75.00');
+  await dialog.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Attempt to create a duplicate (with extra spaces) inside the SAME category -> 409 Arabic alert + field highlight
+  await page.getByRole('button', { name: 'إضافة منتج', exact: true }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('اسم المنتج').fill('  شاورما   فراخ ');
+  await dialog.getByRole('combobox', { name: 'التصنيف', exact: true }).click();
+  await page.locator('[role="option"][data-value="100"]').click();
+  await dialog.getByLabel('السعر بالجنيه المصري').fill('80.00');
+  await dialog.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
+
+  await expect(dialog.getByRole('alert')).toContainText(
+    'يوجد منتج آخر بهذا الاسم داخل نفس التصنيف بالفعل.',
+  );
+  await expect(dialog.getByLabel('اسم المنتج')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  await expect(dialog).toContainText('اختر اسمًا مختلفًا أو غيّر التصنيف.');
+
+  // Switching to a DIFFERENT category ("المشويات") clears the conflict and succeeds with the same name
+  await dialog.getByRole('combobox', { name: 'التصنيف', exact: true }).click();
+  await page.locator('[role="option"][data-value="101"]').click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Moving the product in "المشويات" into "السندويتشات" via MoveProductDialog shows the Arabic conflict alert
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'التصنيفات', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'المشويات', exact: true }).click();
+  await page
+    .getByRole('row', { name: /شاورما فراخ/ })
+    .getByRole('button', { name: 'نقل لتصنيف آخر', exact: true })
+    .click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'نقل المنتج', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText(
+    'يوجد منتج آخر بهذا الاسم داخل نفس التصنيف بالفعل.',
+  );
+  await dialog.getByRole('button', { name: 'إلغاء', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('unlinking a product from its edit dialog reopens the dialog with red unlinked category highlight and enabled delete', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await setup(page);
+  await login(page);
+
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'المنتجات', exact: true })
+    .click();
+
+  // Open Add Product dialog -> starts unlinked ("بدون تصنيف") with persistent translucent red highlight even unfocused
+  await page.getByRole('button', { name: 'إضافة منتج', exact: true }).click();
+  let dialog = page.getByRole('dialog');
+  let catSelect = dialog.getByRole('combobox', {
+    name: 'التصنيف',
+    exact: true,
+  });
+  await expect(catSelect).toHaveAttribute('data-tone', 'danger');
+  const unlinkedBoxShadow = await catSelect.evaluate(
+    (el) => getComputedStyle(el).boxShadow,
+  );
+  expect(unlinkedBoxShadow).not.toBe('none');
+
+  // Selecting a real category removes the red highlight immediately
+  await dialog.getByLabel('اسم المنتج').fill('كفتة مشوية');
+  await catSelect.click();
+  await page.locator('[role="option"][data-value="100"]').click();
+  await expect(catSelect).not.toHaveAttribute('data-tone', 'danger');
+  await dialog.getByLabel('السعر بالجنيه المصري').fill('120.00');
+  await dialog.getByRole('button', { name: 'حفظ المنتج', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Open Edit dialog on the linked product -> category highlight is neutral, delete is disabled
+  await page
+    .getByRole('row', { name: /كفتة مشوية/ })
+    .getByRole('button', { name: 'تعديل', exact: true })
+    .click();
+  dialog = page.getByRole('dialog');
+  catSelect = dialog.getByRole('combobox', { name: 'التصنيف', exact: true });
+  await expect(catSelect).not.toHaveAttribute('data-tone', 'danger');
+  await expect(
+    dialog.getByRole('button', { name: 'مسح المنتج نهائياً', exact: true }),
+  ).toBeDisabled();
+
+  // Click "فك الربط من التصنيف" -> confirm -> SAME edit dialog reopens directly with red category highlight & delete enabled
+  await dialog
+    .getByRole('button', { name: 'فك الربط من التصنيف', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'فك ربط المنتج من التصنيف' }),
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'تأكيد فك الربط', exact: true })
+    .click();
+
+  dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('heading', { name: 'تعديل منتج', exact: true }),
+  ).toBeVisible();
+  await expect(dialog).toContainText('تم فك ربط المنتج من التصنيف.');
+  catSelect = dialog.getByRole('combobox', { name: 'التصنيف', exact: true });
+  await expect(catSelect).toHaveAttribute('data-tone', 'danger');
+  await expect(catSelect).toContainText('بدون تصنيف');
+  const reopenedDeleteBtn = dialog.getByRole('button', {
+    name: 'مسح المنتج نهائياً',
+    exact: true,
+  });
+  await expect(reopenedDeleteBtn).toBeEnabled();
+
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(tmpdir(), 'akeela-product-reopened-after-unlink.png'),
+  });
+
+  // Complete deletion directly from the reopened modal
+  await reopenedDeleteBtn.click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'مسح المنتج نهائياً', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /كفتة مشوية/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

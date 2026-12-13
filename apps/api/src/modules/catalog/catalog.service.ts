@@ -16,11 +16,20 @@ import {
   UpdateOfferDto,
   UpdateProductDto,
 } from './catalog.dto';
-import { Addon } from './entities/addon.entity';
+import { Addon, AddonScope } from './entities/addon.entity';
 import { Category } from './entities/category.entity';
+import { CategoryAddon } from './entities/category-addon.entity';
 import { Offer } from './entities/offer.entity';
 import { ProductAddon } from './entities/product-addon.entity';
 import { Product } from './entities/product.entity';
+import { escapeLikePattern, normalizeSearchText } from './search-text';
+
+const sortBigIntIds = (ids: string[]): string[] =>
+  [...ids].sort((a, b) => {
+    const ba = BigInt(a);
+    const bb = BigInt(b);
+    return ba < bb ? -1 : ba > bb ? 1 : 0;
+  });
 
 const cairoClockFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Cairo',
@@ -242,11 +251,23 @@ export class CatalogService {
     const catIds = [
       ...new Set(products.map((p) => p.cat_id).filter((v): v is string => !!v)),
     ];
-    const categories = catIds.length
-      ? await manager
-          .getRepository(Category)
-          .findBy({ rest_id: restId, cat_id: In(catIds) })
-      : [];
+    const categoryScopedAddonIds = addonsList
+      .filter((a) => a.scope === 'categories')
+      .map((a) => a.addon_id);
+    const [categories, categoryLinksList] = await Promise.all([
+      catIds.length
+        ? manager
+            .getRepository(Category)
+            .findBy({ rest_id: restId, cat_id: In(catIds) })
+        : Promise.resolve([] as Category[]),
+      catIds.length && categoryScopedAddonIds.length
+        ? manager.getRepository(CategoryAddon).findBy({
+            rest_id: restId,
+            cat_id: In(catIds),
+            addon_id: In(categoryScopedAddonIds),
+          })
+        : Promise.resolve([] as CategoryAddon[]),
+    ]);
 
     const productMap = new Map(products.map((p) => [p.prod_id, p]));
     const offerMap = new Map(offers.map((o) => [o.offer_id, o]));
@@ -254,6 +275,9 @@ export class CatalogService {
     const addonMap = new Map(addonsList.map((a) => [a.addon_id, a]));
     const linkMap = new Map(
       linksList.map((l) => [`${l.prod_id}:${l.addon_id}`, l]),
+    );
+    const catLinkSet = new Set(
+      categoryLinksList.map((l) => `${l.cat_id}:${l.addon_id}`),
     );
     const now = Date.now();
 
@@ -284,11 +308,20 @@ export class CatalogService {
       const addons = addonIds.map((addonId) => {
         const addon = addonMap.get(addonId);
         const link = prodId ? linkMap.get(`${prodId}:${addonId}`) : undefined;
+        const scope = addon?.scope ?? 'products';
+        const scopeMatches = Boolean(
+          product &&
+          product.cat_id &&
+          (scope === 'all' ||
+            (scope === 'categories' &&
+              catLinkSet.has(`${product.cat_id}:${addonId}`)) ||
+            (scope === 'products' && Boolean(link?.is_active))),
+        );
         return {
           addon_id: addonId,
           name: addon?.addon_name ?? '',
           price: addon?.addon_price ?? '0.00',
-          is_available: Boolean(addon?.is_active && link?.is_active),
+          is_available: Boolean(addon?.is_active && scopeMatches),
         };
       });
       return { item, addons };
@@ -331,6 +364,28 @@ export class CatalogService {
       counts.set(row.cat_id.toString(), Number(row.count));
     }
     return counts;
+  }
+
+  private async getAddonLinkedCategoryIds(
+    restId: string,
+    addonIds: string[],
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<Map<string, string[]>> {
+    const map = new Map<string, string[]>();
+    if (!addonIds.length) return map;
+    const links = await manager.getRepository(CategoryAddon).find({
+      select: { addon_id: true, cat_id: true },
+      where: { rest_id: restId, addon_id: In(addonIds) },
+      order: { cat_id: 'ASC' },
+    });
+    for (const link of links) {
+      const addonKey = link.addon_id.toString();
+      const catKey = link.cat_id.toString();
+      const list = map.get(addonKey);
+      if (list) list.push(catKey);
+      else map.set(addonKey, [catKey]);
+    }
+    return map;
   }
 
   private async getAddonLinkedProductIds(
@@ -429,7 +484,7 @@ export class CatalogService {
     catId: string,
     dto: UpdateCategoryDto,
   ): Promise<{ category: Category; productCount: number }> {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const repo = manager.getRepository(Category);
       const category = await repo
@@ -506,10 +561,12 @@ export class CatalogService {
       });
       return { category: saved, productCount };
     });
+    this.invalidateFeeds();
+    return result;
   }
 
   async deleteCategory(restId: string, catId: string): Promise<void> {
-    return this.dataSource.transaction(async (manager) => {
+    await this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const repo = manager.getRepository(Category);
       const category = await repo
@@ -533,7 +590,36 @@ export class CatalogService {
         );
       }
 
+      const affectedCategoryAddons = await manager
+        .getRepository(CategoryAddon)
+        .find({
+          select: { addon_id: true },
+          where: { rest_id: restId, cat_id: catId },
+        });
+      const affectedAddonIds = [
+        ...new Set(affectedCategoryAddons.map((link) => link.addon_id)),
+      ];
+
       await repo.delete({ rest_id: restId, cat_id: catId });
+
+      if (affectedAddonIds.length > 0) {
+        await manager.query(
+          `UPDATE addons a
+           SET is_active = false, updated_at = NOW()
+           WHERE a.rest_id = $1
+             AND a.addon_id = ANY($2::bigint[])
+             AND a.scope = 'categories'
+             AND a.is_active = true
+             AND NOT EXISTS (
+               SELECT 1
+               FROM category_addons ca
+               WHERE ca.rest_id = a.rest_id
+                 AND ca.addon_id = a.addon_id
+             )`,
+          [restId, affectedAddonIds],
+        );
+      }
+
       await manager.query(
         `WITH ranked AS (
           SELECT cat_id, ROW_NUMBER() OVER (ORDER BY display_order ASC, cat_id ASC)::int AS new_order
@@ -552,11 +638,46 @@ export class CatalogService {
 
   // --- Feature 06: Products ---
 
+  private async assertUniqueProductNameInCategory(
+    restId: string,
+    catId: string,
+    prodName: string,
+    manager: EntityManager,
+    excludeProdId?: string,
+  ): Promise<void> {
+    const qb = manager
+      .getRepository(Product)
+      .createQueryBuilder('p')
+      .where(
+        'p.rest_id = :restId AND p.cat_id = :catId AND p.cat_id IS NOT NULL AND normalize_search_text(p.prod_name) = normalize_search_text(CAST(:prodName AS text))',
+        { restId, catId, prodName },
+      );
+
+    if (excludeProdId !== undefined) {
+      qb.andWhere('p.prod_id <> :excludeProdId', { excludeProdId });
+    }
+
+    const existing = await qb.getOne();
+    if (existing) {
+      throw new ApiError(
+        409,
+        'CONFLICT',
+        'A product with this name already exists in this category.',
+        {
+          prod_name: [
+            'A product with this name already exists in this category.',
+          ],
+        },
+      );
+    }
+  }
+
   async listProducts(
     restId: string,
     query: {
       cat_id?: string;
       unlinked?: 'true' | 'false';
+      search?: string;
       skip: number;
       take: number;
     },
@@ -584,6 +705,15 @@ export class CatalogService {
     } else if (query.unlinked === 'false') {
       qb.andWhere('p.cat_id IS NOT NULL');
     }
+    const search = query.search?.trim();
+    if (search) {
+      const normalized = normalizeSearchText(search);
+      const pattern = `%${escapeLikePattern(normalized || search.toLowerCase())}%`;
+      qb.andWhere(
+        "normalize_search_text(p.prod_name) LIKE :pattern ESCAPE '\\'",
+        { pattern },
+      );
+    }
 
     qb.orderBy('p.created_at', 'DESC')
       .addOrderBy('p.prod_id', 'DESC')
@@ -606,7 +736,7 @@ export class CatalogService {
   }
 
   async createProduct(restId: string, dto: CreateProductDto): Promise<Product> {
-    return this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const catId = dto.cat_id ?? null;
 
@@ -631,11 +761,21 @@ export class CatalogService {
         );
       }
 
+      const trimmedName = dto.prod_name.trim();
+      if (catId !== null) {
+        await this.assertUniqueProductNameInCategory(
+          restId,
+          catId,
+          trimmedName,
+          manager,
+        );
+      }
+
       const prodRepo = manager.getRepository(Product);
       const product = prodRepo.create({
         rest_id: restId,
         cat_id: catId,
-        prod_name: dto.prod_name.trim(),
+        prod_name: trimmedName,
         prod_description: dto.prod_description ?? null,
         prod_image_url: dto.prod_image_url ?? null,
         price: moneyAmount(dto.price),
@@ -644,6 +784,8 @@ export class CatalogService {
 
       return prodRepo.save(product);
     });
+    this.invalidateFeeds();
+    return saved;
   }
 
   async updateProduct(
@@ -732,6 +874,19 @@ export class CatalogService {
           product.is_active = dto.is_active;
         }
 
+        if (
+          product.cat_id !== null &&
+          (dto.prod_name !== undefined || dto.cat_id !== undefined)
+        ) {
+          await this.assertUniqueProductNameInCategory(
+            restId,
+            product.cat_id,
+            product.prod_name,
+            manager,
+            prodId,
+          );
+        }
+
         const nextSaved = await prodRepo.save(product);
         return {
           saved: nextSaved,
@@ -795,6 +950,7 @@ export class CatalogService {
              SET is_active = false, updated_at = NOW()
              WHERE a.rest_id = $1
                AND a.addon_id = ANY($2::bigint[])
+               AND a.scope = 'products'
                AND a.is_active = true
                AND NOT EXISTS (
                  SELECT 1
@@ -819,61 +975,216 @@ export class CatalogService {
 
   async listAddons(
     restId: string,
-    query: { unlinked?: 'true' | 'false'; skip: number; take: number },
+    query: {
+      scope?: AddonScope;
+      unlinked?: 'true' | 'false';
+      skip: number;
+      take: number;
+    },
   ): Promise<{
     items: Addon[];
     total: number;
     linkedProductIds: Map<string, string[]>;
+    linkedCategoryIds: Map<string, string[]>;
   }> {
     const qb = this.dataSource
       .getRepository(Addon)
       .createQueryBuilder('a')
       .where('a.rest_id = :restId', { restId });
 
+    if (query.scope !== undefined) {
+      qb.andWhere('a.scope = :scope', { scope: query.scope });
+    }
+
     if (query.unlinked === 'true') {
       qb.andWhere(
-        'NOT EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.is_active = true)',
+        `((a.scope = 'categories' AND NOT EXISTS (SELECT 1 FROM category_addons ca WHERE ca.rest_id = a.rest_id AND ca.addon_id = a.addon_id)) OR (a.scope = 'products' AND NOT EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.is_active = true)))`,
       );
     } else if (query.unlinked === 'false') {
       qb.andWhere(
-        'EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.is_active = true)',
+        `(a.scope = 'all' OR (a.scope = 'categories' AND EXISTS (SELECT 1 FROM category_addons ca WHERE ca.rest_id = a.rest_id AND ca.addon_id = a.addon_id)) OR (a.scope = 'products' AND EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.is_active = true)))`,
       );
     }
 
     qb.orderBy('a.addon_id', 'ASC').skip(query.skip).take(query.take);
 
     const [items, total] = await qb.getManyAndCount();
-    const linkedProductIds = await this.getAddonLinkedProductIds(
-      restId,
-      items.map((a) => a.addon_id),
-    );
-    return { items, total, linkedProductIds };
+    const productScopedIds = items
+      .filter((a) => (a.scope ?? 'products') === 'products')
+      .map((a) => a.addon_id);
+    const categoryScopedIds = items
+      .filter((a) => a.scope === 'categories')
+      .map((a) => a.addon_id);
+    const [linkedProductIds, linkedCategoryIds] = await Promise.all([
+      this.getAddonLinkedProductIds(restId, productScopedIds),
+      this.getAddonLinkedCategoryIds(restId, categoryScopedIds),
+    ]);
+    return { items, total, linkedProductIds, linkedCategoryIds };
   }
 
-  async createAddon(restId: string, dto: CreateAddonDto): Promise<Addon> {
+  private async assertOwnedCategories(
+    restId: string,
+    categoryIds: string[],
+    manager: EntityManager,
+  ): Promise<void> {
+    if (!categoryIds.length) return;
+    const found = await manager.getRepository(Category).countBy({
+      rest_id: restId,
+      cat_id: In(categoryIds),
+    });
+    if (found !== categoryIds.length) {
+      throw new ApiError(
+        404,
+        'NOT_FOUND',
+        'One or more selected categories were not found.',
+      );
+    }
+  }
+
+  private async assertOwnedProducts(
+    restId: string,
+    productIds: string[],
+    manager: EntityManager,
+  ): Promise<void> {
+    if (!productIds.length) return;
+    const found = await manager.getRepository(Product).countBy({
+      rest_id: restId,
+      prod_id: In(productIds),
+    });
+    if (found !== productIds.length) {
+      throw new ApiError(
+        404,
+        'NOT_FOUND',
+        'One or more selected products were not found.',
+      );
+    }
+  }
+
+  private assertScopeTargetsValid(
+    scope: AddonScope,
+    categoryIds: string[] | undefined,
+    productIds: string[] | undefined,
+  ): void {
+    if (categoryIds !== undefined && scope !== 'categories') {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'category_ids can only be provided when addon scope is "categories".',
+        {
+          category_ids: [
+            'Set scope to "categories" to attach categories to this addon.',
+          ],
+        },
+      );
+    }
+    if (productIds !== undefined && scope !== 'products') {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'product_ids can only be provided when addon scope is "products".',
+        {
+          product_ids: [
+            'Set scope to "products" to attach specific products to this addon.',
+          ],
+        },
+      );
+    }
+  }
+
+  private throwMissingScopeTargetError(scope: AddonScope): never {
+    if (scope === 'categories') {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'An addon cannot be active until it is linked to at least one category.',
+        {
+          is_active: [
+            'Link this addon to at least one category before activating it.',
+          ],
+        },
+      );
+    }
+    throw new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      'An addon cannot be active until it is linked to at least one product.',
+      {
+        is_active: [
+          'Link this addon to at least one product before activating it.',
+        ],
+      },
+    );
+  }
+
+  async createAddon(
+    restId: string,
+    dto: CreateAddonDto,
+  ): Promise<{
+    addon: Addon;
+    linkedProductIds: string[];
+    linkedCategoryIds: string[];
+  }> {
     return this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
-      if (dto.is_active === true) {
-        throw new ApiError(
-          422,
-          'VALIDATION_ERROR',
-          'An addon cannot be active until it is linked to at least one product.',
-          {
-            is_active: [
-              'Link this addon to at least one product before activating it.',
-            ],
-          },
-        );
+      const scope: AddonScope = dto.scope ?? 'products';
+      this.assertScopeTargetsValid(scope, dto.category_ids, dto.product_ids);
+
+      const categoryIds =
+        scope === 'categories' ? [...new Set(dto.category_ids ?? [])] : [];
+      const productIds =
+        scope === 'products' ? [...new Set(dto.product_ids ?? [])] : [];
+
+      await this.assertOwnedCategories(restId, categoryIds, manager);
+      await this.assertOwnedProducts(restId, productIds, manager);
+
+      const hasTargets =
+        scope === 'all' ||
+        (scope === 'categories' && categoryIds.length > 0) ||
+        (scope === 'products' && productIds.length > 0);
+
+      if (!hasTargets && dto.is_active === true) {
+        this.throwMissingScopeTargetError(scope);
       }
+
       const repo = manager.getRepository(Addon);
       const addon = repo.create({
         rest_id: restId,
         addon_name: dto.addon_name.trim(),
         addon_price: moneyAmount(dto.addon_price),
-        is_active: false,
+        scope,
+        is_active: hasTargets ? (dto.is_active ?? true) : false,
       });
 
-      return repo.save(addon);
+      const saved = await repo.save(addon);
+
+      if (categoryIds.length > 0) {
+        const catAddonRepo = manager.getRepository(CategoryAddon);
+        await catAddonRepo.insert(
+          categoryIds.map((catId) => ({
+            rest_id: restId,
+            cat_id: catId,
+            addon_id: saved.addon_id,
+          })),
+        );
+      }
+
+      if (productIds.length > 0) {
+        const prodAddonRepo = manager.getRepository(ProductAddon);
+        await prodAddonRepo.insert(
+          productIds.map((prodId) => ({
+            rest_id: restId,
+            prod_id: prodId,
+            addon_id: saved.addon_id,
+            is_active: true,
+          })),
+        );
+      }
+
+      return {
+        addon: saved,
+        linkedProductIds: sortBigIntIds(productIds),
+        linkedCategoryIds: sortBigIntIds(categoryIds),
+      };
     });
   }
 
@@ -881,7 +1192,11 @@ export class CatalogService {
     restId: string,
     addonId: string,
     dto: UpdateAddonDto,
-  ): Promise<{ addon: Addon; linkedProductIds: string[] }> {
+  ): Promise<{
+    addon: Addon;
+    linkedProductIds: string[];
+    linkedCategoryIds: string[];
+  }> {
     return this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const repo = manager.getRepository(Addon);
@@ -898,39 +1213,136 @@ export class CatalogService {
         throw new ApiError(404, 'NOT_FOUND', 'Addon not found.');
       }
 
-      const linkedMap = await this.getAddonLinkedProductIds(
-        restId,
-        [addonId],
-        manager,
-      );
-      const linkedProductIds = linkedMap.get(addonId.toString()) ?? [];
+      const prevScope: AddonScope = addon.scope ?? 'products';
+      const [linkedProdMap, linkedCatMap] = await Promise.all([
+        prevScope === 'products'
+          ? this.getAddonLinkedProductIds(restId, [addonId], manager)
+          : Promise.resolve(new Map<string, string[]>()),
+        prevScope === 'categories'
+          ? this.getAddonLinkedCategoryIds(restId, [addonId], manager)
+          : Promise.resolve(new Map<string, string[]>()),
+      ]);
+      const currentProductIds = linkedProdMap.get(addonId.toString()) ?? [];
+      const currentCategoryIds = linkedCatMap.get(addonId.toString()) ?? [];
+      const prevHadTargets =
+        prevScope === 'all' ||
+        (prevScope === 'categories' && currentCategoryIds.length > 0) ||
+        (prevScope === 'products' && currentProductIds.length > 0);
 
+      const nextScope: AddonScope = dto.scope ?? prevScope;
+      this.assertScopeTargetsValid(
+        nextScope,
+        dto.category_ids,
+        dto.product_ids,
+      );
+
+      const nextCategoryIds =
+        nextScope === 'categories'
+          ? dto.category_ids !== undefined
+            ? [...new Set(dto.category_ids)]
+            : prevScope === 'categories'
+              ? currentCategoryIds
+              : []
+          : [];
+      const nextProductIds =
+        nextScope === 'products'
+          ? dto.product_ids !== undefined
+            ? [...new Set(dto.product_ids)]
+            : prevScope === 'products'
+              ? currentProductIds
+              : []
+          : [];
+
+      if (dto.category_ids !== undefined) {
+        await this.assertOwnedCategories(restId, nextCategoryIds, manager);
+      }
+      if (dto.product_ids !== undefined) {
+        await this.assertOwnedProducts(restId, nextProductIds, manager);
+      }
+
+      const nextHasTargets =
+        nextScope === 'all' ||
+        (nextScope === 'categories' && nextCategoryIds.length > 0) ||
+        (nextScope === 'products' && nextProductIds.length > 0);
+
+      if (!nextHasTargets && dto.is_active === true) {
+        this.throwMissingScopeTargetError(nextScope);
+      }
+
+      const scopeOrTargetsChanged =
+        dto.scope !== undefined ||
+        dto.category_ids !== undefined ||
+        dto.product_ids !== undefined;
+
+      if (scopeOrTargetsChanged) {
+        const catAddonRepo = manager.getRepository(CategoryAddon);
+        const prodAddonRepo = manager.getRepository(ProductAddon);
+
+        if (nextScope !== 'categories') {
+          if (prevScope === 'categories') {
+            await catAddonRepo.delete({ rest_id: restId, addon_id: addonId });
+          }
+        } else if (
+          dto.category_ids !== undefined ||
+          prevScope !== 'categories'
+        ) {
+          if (prevScope === 'categories') {
+            await catAddonRepo.delete({ rest_id: restId, addon_id: addonId });
+          }
+          if (nextCategoryIds.length > 0) {
+            await catAddonRepo.insert(
+              nextCategoryIds.map((catId) => ({
+                rest_id: restId,
+                cat_id: catId,
+                addon_id: addonId,
+              })),
+            );
+          }
+        }
+
+        if (nextScope !== 'products') {
+          if (prevScope === 'products') {
+            await prodAddonRepo.delete({ rest_id: restId, addon_id: addonId });
+          }
+        } else if (dto.product_ids !== undefined || prevScope !== 'products') {
+          if (prevScope === 'products') {
+            await prodAddonRepo.delete({ rest_id: restId, addon_id: addonId });
+          }
+          if (nextProductIds.length > 0) {
+            await prodAddonRepo.insert(
+              nextProductIds.map((prodId) => ({
+                rest_id: restId,
+                prod_id: prodId,
+                addon_id: addonId,
+                is_active: true,
+              })),
+            );
+          }
+        }
+      }
+
+      addon.scope = nextScope;
       if (dto.addon_name !== undefined) {
         addon.addon_name = dto.addon_name.trim();
       }
-
       if (dto.addon_price !== undefined) {
         addon.addon_price = moneyAmount(dto.addon_price);
       }
 
-      if (dto.is_active !== undefined) {
-        if (dto.is_active === true && linkedProductIds.length === 0) {
-          throw new ApiError(
-            422,
-            'VALIDATION_ERROR',
-            'An addon cannot be active until it is linked to at least one product.',
-            {
-              is_active: [
-                'Link this addon to at least one product before activating it.',
-              ],
-            },
-          );
-        }
+      if (!nextHasTargets) {
+        addon.is_active = false;
+      } else if (dto.is_active !== undefined) {
         addon.is_active = dto.is_active;
+      } else if (!prevHadTargets && nextHasTargets) {
+        addon.is_active = true;
       }
 
       const saved = await repo.save(addon);
-      return { addon: saved, linkedProductIds };
+      return {
+        addon: saved,
+        linkedProductIds: sortBigIntIds(nextProductIds),
+        linkedCategoryIds: sortBigIntIds(nextCategoryIds),
+      };
     });
   }
 
@@ -952,19 +1364,6 @@ export class CatalogService {
           throw new ApiError(404, 'NOT_FOUND', 'Addon not found.');
         }
 
-        const activeLinkCount = await manager
-          .getRepository(ProductAddon)
-          .count({
-            where: { rest_id: restId, addon_id: addonId, is_active: true },
-          });
-        if (activeLinkCount > 0) {
-          throw new ApiError(
-            409,
-            'CONFLICT',
-            `Cannot delete addon while it is linked to ${activeLinkCount} product(s). Unlink it from all products first.`,
-          );
-        }
-
         // Remove parent cart_items that selected this addon instead of silently
         // stripping only cart_item_addons via CASCADE and letting checkout proceed incomplete.
         await this.beforeAddonDeleteHook?.(restId, addonId, manager);
@@ -977,7 +1376,12 @@ export class CatalogService {
     restId: string,
     prodId: string,
   ): Promise<
-    Array<{ link: ProductAddon; addon: Addon; linkedProductIds: string[] }>
+    Array<{
+      link: ProductAddon;
+      addon: Addon;
+      linkedProductIds: string[];
+      linkedCategoryIds: string[];
+    }>
   > {
     const prod = await this.dataSource.getRepository(Product).findOneBy({
       rest_id: restId,
@@ -997,7 +1401,7 @@ export class CatalogService {
     }
 
     const addonIds = links.map((l) => l.addon_id);
-    const [addons, linkedMap] = await Promise.all([
+    const [addons, linkedProdMap] = await Promise.all([
       this.dataSource.getRepository(Addon).findBy({
         rest_id: restId,
         addon_id: In(addonIds),
@@ -1011,7 +1415,8 @@ export class CatalogService {
       .map((link) => ({
         link,
         addon: addonMap.get(link.addon_id)!,
-        linkedProductIds: linkedMap.get(link.addon_id.toString()) ?? [],
+        linkedProductIds: linkedProdMap.get(link.addon_id.toString()) ?? [],
+        linkedCategoryIds: [],
       }));
   }
 
@@ -1024,6 +1429,7 @@ export class CatalogService {
     link: ProductAddon;
     addon: Addon;
     linkedProductIds: string[];
+    linkedCategoryIds: string[];
   }> {
     return this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
@@ -1051,6 +1457,14 @@ export class CatalogService {
         .getOne();
       if (!addon) {
         throw new ApiError(404, 'NOT_FOUND', 'Addon not found.');
+      }
+
+      if ((addon.scope ?? 'products') !== 'products') {
+        throw new ApiError(
+          409,
+          'CONFLICT',
+          'Product-level links apply only to product-scoped addons. Switch the addon scope to products first.',
+        );
       }
 
       const repo = manager.getRepository(ProductAddon);
@@ -1095,7 +1509,7 @@ export class CatalogService {
         await addonRepo.save(addon);
       }
 
-      return { link: saved, addon, linkedProductIds };
+      return { link: saved, addon, linkedProductIds, linkedCategoryIds: [] };
     });
   }
 
@@ -1136,7 +1550,7 @@ export class CatalogService {
   }
 
   async createOffer(restId: string, dto: CreateOfferDto): Promise<Offer> {
-    return this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const initialPrice = dto.initial_price;
       const realPrice = dto.real_price;
@@ -1200,10 +1614,10 @@ export class CatalogService {
         expires_at: expiresAt,
       });
 
-      const saved = await repo.save(offer);
-      this.invalidateFeeds();
-      return saved;
+      return repo.save(offer);
     });
+    this.invalidateFeeds();
+    return saved;
   }
 
   async updateOffer(
@@ -1442,45 +1856,42 @@ export class CatalogService {
     restId: string,
     prodId: string,
   ): Promise<{ product: Product; addons: Addon[] }> {
-    const [product, addons] = await Promise.all([
-      this.dataSource
-        .getRepository(Product)
-        .createQueryBuilder('p')
-        .innerJoin(
-          Category,
-          'c',
-          'c.cat_id = p.cat_id AND c.rest_id = p.rest_id AND c.is_active = true',
-        )
-        .innerJoin(
-          RestaurantProfile,
-          'r',
-          "r.rest_id = p.rest_id AND r.activation_status = 'Active' AND r.is_active = true",
-        )
-        .innerJoin(
-          'users',
-          'u',
-          'u.user_id = r.user_id AND u.is_active = true AND u.email_verified_at IS NOT NULL',
-        )
-        .where(
-          'p.rest_id = :restId AND p.prod_id = :prodId AND p.is_active = true',
-          { restId, prodId },
-        )
-        .getOne(),
-      this.dataSource
-        .getRepository(Addon)
-        .createQueryBuilder('a')
-        .innerJoin(
-          ProductAddon,
-          'pa',
-          'pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.prod_id = :prodId AND pa.is_active = true',
-          { prodId },
-        )
-        .where('a.rest_id = :restId AND a.is_active = true', { restId })
-        .orderBy('a.addon_id', 'ASC')
-        .getMany(),
-    ]);
+    const product = await this.dataSource
+      .getRepository(Product)
+      .createQueryBuilder('p')
+      .innerJoin(
+        Category,
+        'c',
+        'c.cat_id = p.cat_id AND c.rest_id = p.rest_id AND c.is_active = true',
+      )
+      .innerJoin(
+        RestaurantProfile,
+        'r',
+        "r.rest_id = p.rest_id AND r.activation_status = 'Active' AND r.is_active = true",
+      )
+      .innerJoin(
+        'users',
+        'u',
+        'u.user_id = r.user_id AND u.is_active = true AND u.email_verified_at IS NOT NULL',
+      )
+      .where(
+        'p.rest_id = :restId AND p.prod_id = :prodId AND p.is_active = true',
+        { restId, prodId },
+      )
+      .getOne();
 
     if (!product) throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
+
+    const addons = await this.dataSource
+      .getRepository(Addon)
+      .createQueryBuilder('a')
+      .where('a.rest_id = :restId AND a.is_active = true', { restId })
+      .andWhere(
+        `(a.scope = 'all' OR (a.scope = 'categories' AND EXISTS (SELECT 1 FROM category_addons ca WHERE ca.rest_id = a.rest_id AND ca.addon_id = a.addon_id AND ca.cat_id = :catId)) OR (a.scope = 'products' AND EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.prod_id = :prodId AND pa.is_active = true)))`,
+        { catId: product.cat_id, prodId },
+      )
+      .orderBy('a.addon_id', 'ASC')
+      .getMany();
 
     return { product, addons };
   }

@@ -103,3 +103,31 @@ test('activity colors remain explicit and account pane has no accent top border'
     '1px',
   );
 });
+
+test('admin auth centers the login card without a side hero panel', async ({
+  page,
+}) => {
+  await portalFixture(page, 'Admin');
+  await page.setViewportSize({ width: 1536, height: 960 });
+  await page.goto('/');
+  await expect(page.locator('.auth-identity')).toHaveCount(0);
+  const logo = page.locator('.auth-brand-logo');
+  await expect(logo).toBeVisible();
+  await expect
+    .poll(() =>
+      logo.evaluate(
+        (img: HTMLImageElement) => img.complete && img.naturalWidth > 0,
+      ),
+    )
+    .toBe(true);
+  const card = page.locator('.auth-card');
+  await expect(card).toBeVisible();
+  const cardBox = (await card.boundingBox())!;
+  expect(cardBox.width).toBeLessThanOrEqual(442);
+  expect(cardBox.width).toBeGreaterThanOrEqual(400);
+  expect(Math.abs(cardBox.x + cardBox.width / 2 - 1536 / 2)).toBeLessThan(2);
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-polish-admin-login.png'),
+    animations: 'disabled',
+  });
+});

@@ -6,15 +6,28 @@ import {
   login,
 } from '../../../../packages/portal/test/browser-fixtures';
 
-test('delivery auth uses the white logo and driver status is a semantic badge', async ({
+test('delivery auth centers the login card without side artwork and driver status is a semantic badge', async ({
   page,
 }) => {
   await portalFixture(page, 'Delivery_Company');
+  await page.setViewportSize({ width: 1536, height: 960 });
   await page.goto('/');
-  await expect(page.locator('.auth-identity img')).toHaveCSS(
-    'filter',
-    'brightness(0) invert(1)',
-  );
+  await expect(page.locator('.auth-identity')).toHaveCount(0);
+  const logo = page.locator('.auth-brand-logo');
+  await expect(logo).toBeVisible();
+  await expect
+    .poll(() =>
+      logo.evaluate(
+        (img: HTMLImageElement) => img.complete && img.naturalWidth > 0,
+      ),
+    )
+    .toBe(true);
+  const card = page.locator('.auth-card');
+  await expect(card).toBeVisible();
+  const cardBox = (await card.boundingBox())!;
+  expect(cardBox.width).toBeLessThanOrEqual(442);
+  expect(cardBox.width).toBeGreaterThanOrEqual(400);
+  expect(Math.abs(cardBox.x + cardBox.width / 2 - 1536 / 2)).toBeLessThan(2);
   await page.screenshot({
     path: join(tmpdir(), 'akeela-polish-delivery-login.png'),
     animations: 'disabled',

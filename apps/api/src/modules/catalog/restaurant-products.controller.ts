@@ -47,6 +47,7 @@ export class RestaurantProductsController {
     const { items, total } = await this.catalog.listProducts(profile.rest_id, {
       cat_id: query.cat_id,
       unlinked: query.unlinked,
+      search: query.search,
       skip: pagination.skip,
       take: pagination.take,
     });
@@ -118,8 +119,8 @@ export class RestaurantProductsController {
     const profile = await this.catalog.assertActiveRestaurant(actor.userId);
     const items = await this.catalog.listProductAddons(profile.rest_id, prodId);
     return reply(
-      items.map(({ link, addon, linkedProductIds }) =>
-        serializeProductAddon(link, addon, linkedProductIds),
+      items.map(({ link, addon, linkedProductIds, linkedCategoryIds }) =>
+        serializeProductAddon(link, addon, linkedProductIds, linkedCategoryIds),
       ),
       'Records returned.',
     );
@@ -135,7 +136,7 @@ export class RestaurantProductsController {
   ) {
     this.assertRestaurant(actor);
     const profile = await this.catalog.assertActiveRestaurant(actor.userId);
-    const { link, addon, linkedProductIds } =
+    const { link, addon, linkedProductIds, linkedCategoryIds } =
       await this.catalog.setProductAddon(
         profile.rest_id,
         prodId,
@@ -143,7 +144,7 @@ export class RestaurantProductsController {
         body,
       );
     return reply(
-      serializeProductAddon(link, addon, linkedProductIds),
+      serializeProductAddon(link, addon, linkedProductIds, linkedCategoryIds),
       'Product addon updated.',
     );
   }

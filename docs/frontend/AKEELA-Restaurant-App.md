@@ -77,32 +77,32 @@ All API paths below omit `/api/v1`. Configure the full API base URL; the API dom
 
 ## 03. Menu Management
 
-| Method | API                                                | Screen action                                                       |
-| ------ | -------------------------------------------------- | ------------------------------------------------------------------- |
-| GET    | `/restaurant/categories`                           | List owned categories (with `product_count`), including inactive.   |
-| POST   | `/restaurant/categories`                           | Create a category (auto-assigned next `display_order`).             |
-| PATCH  | `/restaurant/categories/{cat_id}`                  | Edit title, swap `display_order` atomically, or toggle activity.    |
-| DELETE | `/restaurant/categories/{cat_id}`                  | Delete an empty category (`product_count === 0`) and compact order. |
-| GET    | `/restaurant/products`                             | List products; optional `cat_id` or `unlinked=true\|false`.         |
-| GET    | `/restaurant/products/{prod_id}`                   | Load a product for editing.                                         |
-| POST   | `/restaurant/products`                             | Create a product in an owned category or unlinked (`cat_id: null`). |
-| PATCH  | `/restaurant/products/{prod_id}`                   | Save product edits, move category, or unlink (`cat_id: null`).      |
-| DELETE | `/restaurant/products/{prod_id}`                   | Permanently delete an unlinked product (`cat_id === null`).         |
-| PUT    | `/restaurant/products/{prod_id}/image`             | Upload its image after creation.                                    |
-| GET    | `/restaurant/addons`                               | List owned addons; optional `unlinked=true\|false`.                 |
-| POST   | `/restaurant/addons`                               | Create an addon (starts unlinked and inactive).                     |
-| PATCH  | `/restaurant/addons/{addon_id}`                    | Edit name/price/activity (activity requires >=1 linked product).    |
-| DELETE | `/restaurant/addons/{addon_id}`                    | Permanently delete an unlinked addon (0 linked products).           |
-| GET    | `/restaurant/products/{prod_id}/addons`            | Load addon links, including disabled links.                         |
-| PUT    | `/restaurant/products/{prod_id}/addons/{addon_id}` | Create/enable/disable a link using `{is_active}`.                   |
-| GET    | `/restaurant/offers`                               | List offers, including inactive/expired ones.                       |
-| POST   | `/restaurant/offers`                               | Create an offer.                                                    |
-| PATCH  | `/restaurant/offers/{offer_id}`                    | Save offer edits.                                                   |
-| PUT    | `/restaurant/offers/{offer_id}/image`              | Upload its image after creation.                                    |
+| Method | API                                                | Screen action                                                                            |
+| ------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| GET    | `/restaurant/categories`                           | List owned categories (with `product_count`), including inactive.                        |
+| POST   | `/restaurant/categories`                           | Create a category (auto-assigned next `display_order`).                                  |
+| PATCH  | `/restaurant/categories/{cat_id}`                  | Edit title, swap `display_order` atomically, or toggle activity.                         |
+| DELETE | `/restaurant/categories/{cat_id}`                  | Delete an empty category (`product_count === 0`) and compact order.                      |
+| GET    | `/restaurant/products`                             | List products; optional `cat_id`, `unlinked=true\|false`, or `search`.                   |
+| GET    | `/restaurant/products/{prod_id}`                   | Load a product for editing.                                                              |
+| POST   | `/restaurant/products`                             | Create a product in an owned category or unlinked (`cat_id: null`).                      |
+| PATCH  | `/restaurant/products/{prod_id}`                   | Save product edits, move category, or unlink (`cat_id: null`).                           |
+| DELETE | `/restaurant/products/{prod_id}`                   | Permanently delete an unlinked product (`cat_id === null`).                              |
+| PUT    | `/restaurant/products/{prod_id}/image`             | Upload its image after creation.                                                         |
+| GET    | `/restaurant/addons`                               | List owned addons; optional `scope=all\|categories\|products` or `unlinked=true\|false`. |
+| POST   | `/restaurant/addons`                               | Create an addon with smart scope (`all`, `categories`, or `products`).                   |
+| PATCH  | `/restaurant/addons/{addon_id}`                    | Edit name, price, scope/targets, or activity.                                            |
+| DELETE | `/restaurant/addons/{addon_id}`                    | Permanently delete an owned addon directly (preserving historical order snapshots).      |
+| GET    | `/restaurant/products/{prod_id}/addons`            | Load addon links, including disabled links.                                              |
+| PUT    | `/restaurant/products/{prod_id}/addons/{addon_id}` | Create/enable/disable a link using `{is_active}`.                                        |
+| GET    | `/restaurant/offers`                               | List offers, including inactive/expired ones.                                            |
+| POST   | `/restaurant/offers`                               | Create an offer.                                                                         |
+| PATCH  | `/restaurant/offers/{offer_id}`                    | Save offer edits.                                                                        |
+| PUT    | `/restaurant/offers/{offer_id}/image`              | Upload its image after creation.                                                         |
 
 - Category titles are unique within the restaurant. Display order is contiguous `1..N` per restaurant (auto-assigned on creation, swapped atomically on edit, compacted on empty-category deletion).
-- Product form: nullable `cat_id`, `prod_name`, optional description/image URL, `price`, `is_active`. Unlinked products (`cat_id: null`) stay inactive until linked to a category and can be permanently deleted from the unlinked pool while preserving order history snapshots. The server derives ownership; do not invent a `rest_id` body field.
-- Addon form: `addon_name`, `addon_price`, `is_active`. Link only owned addons/products. Unlinked addons stay inactive until linked to at least one product and can be permanently deleted when unlinked.
+- Product form: nullable `cat_id`, `prod_name`, optional description/image URL, `price`, `is_active`. Product names must be unique within the same restaurant and category (case/spacing/Arabic-variant normalized; duplicate create, edit, move, or link returns `409 CONFLICT` with an Arabic alert and `prod_name` field error). Unlinked products (`cat_id: null`) stay inactive until linked to a category and can be permanently deleted from the unlinked pool while preserving order history snapshots. The server derives ownership; do not invent a `rest_id` body field.
+- Addon form: `addon_name`, `addon_price`, `scope` (`all` / `categories` / `products`), optional `category_ids` / `product_ids`, and `is_active`. Restaurant-wide addons (`all`) apply automatically to all active products; category-scoped addons (`categories`) are automatically inherited by all current and future products in selected categories; product-scoped addons (`products`) link to specific products. Addons can be deleted directly after confirmation while preserving order history snapshots.
 - Offer form: title, optional description/image URL, `initial_price`, `real_price`, `starts_at`, `expires_at`, `is_active`. Real price cannot exceed initial price; end must follow start. Offers have no addons.
 - Offer date inputs mean Cairo time; send Z or the correct explicit offset. Never use a fixed +02 offset for all dates or silently use the browser's timezone.
 - Image picker: JPEG/PNG/WebP up to 5MB; multipart field `file`. The server returns `{image_url}` and saves the URL. Show preview, upload progress/error and an image fallback. See [Images](../IMAGES.md).

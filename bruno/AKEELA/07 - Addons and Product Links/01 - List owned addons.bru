@@ -13,6 +13,8 @@ get {
 params:query {
   page: 1
   per_page: 20
+  ~scope: categories
+  ~unlinked: false
 }
 
 tests {
@@ -24,5 +26,5 @@ tests {
 }
 
 docs {
-  List owned addons for the authenticated restaurant.
+  List owned addons for the authenticated restaurant. Supports optional `scope` (`all`, `categories`, `products`) and `unlinked` (`true`, `false`) filters.
 }

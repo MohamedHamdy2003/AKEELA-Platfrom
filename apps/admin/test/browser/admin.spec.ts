@@ -122,7 +122,8 @@ test('compact mobile navigation, failed requests, and keyboard confirmation', as
       },
     }),
   );
-  await page.getByLabel('حالة الطلب').selectOption('Delivered');
+  await page.getByLabel('حالة الطلب').click();
+  await page.locator('[role="option"][data-value="Delivered"]').click();
   await expect(page.getByRole('alert').first()).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'إعادة المحاولة' }).first(),

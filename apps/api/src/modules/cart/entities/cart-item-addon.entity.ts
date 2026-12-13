@@ -13,7 +13,7 @@ import {
   unique: true,
 })
 @Index('ix_cart_item_addons_item', ['rest_id', 'cart_item_id', 'prod_id'])
-@Index('ix_cart_item_addons_link', ['rest_id', 'prod_id', 'addon_id'])
+@Index('ix_cart_item_addons_rest_addon', ['rest_id', 'addon_id'])
 @ForeignKey(
   'cart_items',
   ['rest_id', 'cart_item_id', 'prod_id'],
@@ -24,16 +24,11 @@ import {
     onUpdate: 'RESTRICT',
   },
 )
-@ForeignKey(
-  'product_addons',
-  ['rest_id', 'prod_id', 'addon_id'],
-  ['rest_id', 'prod_id', 'addon_id'],
-  {
-    name: 'fk_cart_item_addons_link',
-    onDelete: 'CASCADE',
-    onUpdate: 'RESTRICT',
-  },
-)
+@ForeignKey('addons', ['rest_id', 'addon_id'], ['rest_id', 'addon_id'], {
+  name: 'fk_cart_item_addons_addon',
+  onDelete: 'CASCADE',
+  onUpdate: 'RESTRICT',
+})
 @Check('ck_cart_item_addons_quantity', 'quantity > 0')
 export class CartItemAddon {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })

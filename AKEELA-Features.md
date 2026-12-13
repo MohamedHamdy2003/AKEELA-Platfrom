@@ -130,13 +130,14 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 **Rules**
 
 - Restaurant only; the product and optional category must belong to its restaurant.
+- Product names must be unique within the same restaurant and category (normalized for case, extra whitespace, and Arabic letter/diacritic variants); creating, renaming, moving, or linking a product with a conflicting name in that category returns `409 CONFLICT`. The same product name is allowed in different categories or different restaurants.
 - Products may be unlinked (`cat_id: null`), placing them in the unlinked/inactive pool (`is_active = false`). Unlinked products cannot be activated until linked to a category; linking an unlinked product auto-activates it unless `is_active: false` is explicitly supplied.
 - Only unlinked products (`cat_id: null`) may be permanently deleted (`409 CONFLICT` while linked). Deleting cascades cart items and product-addon links, auto-deactivates any addon left with zero active links, and preserves historical order snapshots (`order_items.prod_id` set to `NULL`).
 - Validate price. Price and name edits must not change saved order snapshots.
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/restaurant/products` | List owned products; optionally filter by category or unlinked status. |
+| GET | `/restaurant/products` | List owned products; optionally filter by category, unlinked status, or product name search. |
 | GET | `/restaurant/products/{prod_id}` | Read product details for editing. |
 | POST | `/restaurant/products` | Create a product in an owned category or as an unlinked inactive product. |
 | PATCH | `/restaurant/products/{prod_id}` | Update product details, price, category link (or unlink with null), or activity. |
@@ -146,19 +147,22 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 
 **Rules**
 
-- Only the owning Restaurant user manages addons and product links.
-- Product and addon must belong to the same restaurant. Prevent duplicate links.
-- New addons start unlinked and inactive (`is_active = false`) and cannot be activated until linked to at least one product. Linking an unlinked addon to its first product auto-activates it; unlinking from its last product auto-deactivates it.
-- Only unlinked addons (zero active product links) may be permanently deleted (`409 CONFLICT` while linked), preserving historical order item addon snapshots (`order_item_addons.addon_id` set to `NULL`). Customers only select linked, active addons in the cart.
+- Only the owning Restaurant user manages addons, addon scopes, and links.
+- Addons support three smart scopes:
+  - `all`: applies automatically to every active categorized product in the restaurant.
+  - `categories`: applies to all current and future products inside the owned categories supplied via `category_ids`.
+  - `products` (default when `scope` is omitted): applies only to specific owned products linked via `product_ids` or `PUT /restaurant/products/{prod_id}/addons/{addon_id}`.
+- Addons created with an active scope (`all`, or `categories`/`products` with at least one owned target) default to `is_active = true`; unscoped addons start `is_active = false` and cannot be activated until linked, auto-activating when given their first target and auto-deactivating if their last linked category/product is removed.
+- Owned addons may be permanently deleted directly (`DELETE /restaurant/addons/{addon_id}`), cleaning open cart items that selected them, cascading scope links, and preserving historical order item addon snapshots (`order_item_addons.addon_id` set to `NULL`). Customers transparently receive all eligible active addons on `GET /restaurants/{rest_id}/products/{prod_id}` and can only select eligible active addons in the cart.
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/restaurant/addons` | List owned addons; optionally filter by unlinked status. |
-| POST | `/restaurant/addons` | Create an unlinked inactive addon and its price. |
-| PATCH | `/restaurant/addons/{addon_id}` | Update addon name, price, or activity (when linked). |
+| GET | `/restaurant/addons` | List owned addons; optionally filter by scope or link readiness. |
+| POST | `/restaurant/addons` | Create an addon with smart scope (all products, selected categories, or specific products). |
+| PATCH | `/restaurant/addons/{addon_id}` | Update addon name, price, scope/targets, or activity. |
 | GET | `/restaurant/products/{prod_id}/addons` | List the product's addon links, including inactive links. |
 | PUT | `/restaurant/products/{prod_id}/addons/{addon_id}` | Create a link or enable/disable an existing link. |
-| DELETE | `/restaurant/addons/{addon_id}` | Permanently delete an unlinked owned addon. |
+| DELETE | `/restaurant/addons/{addon_id}` | Permanently delete an owned addon while preserving historical order snapshots. |
 
 ## 08. Offers
 

@@ -1,4 +1,5 @@
 import { DetailWorkspace } from './detail-workspace';
+import { CustomSelect, type CustomSelectOption } from './custom-select';
 import {
   useEffect,
   useMemo,
@@ -20,6 +21,7 @@ import {
 import { ApiClient, ApiError, query } from './api';
 import {
   deliveryStatuses,
+  ORDER_STATUS_DOTS,
   statuses,
   type Driver,
   type Order,
@@ -305,22 +307,23 @@ export function OrdersBoard({
         />
         <Metrics items={metricItems} />
         <div className="filters orders-filter-bar">
-          <Field label="حالة الطلب">
-            <select
-              value={filters.status}
-              onChange={(event) => {
-                setFilters({ ...filters, status: event.target.value });
-                setPage(1);
-              }}
-            >
-              <option value="">جميع الحالات</option>
-              {availableStatuses.map((value) => (
-                <option value={value} key={value}>
-                  {delivery ? deliveryStatuses[value] : statuses[value]}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <CustomSelect
+            label="حالة الطلب"
+            size="sm"
+            value={filters.status}
+            options={[
+              { value: '', label: 'جميع الحالات' },
+              ...availableStatuses.map((value): CustomSelectOption => ({
+                value,
+                label: delivery ? deliveryStatuses[value] : statuses[value],
+                dotColor: ORDER_STATUS_DOTS[value],
+              })),
+            ]}
+            onChange={(next) => {
+              setFilters((current) => ({ ...current, status: next }));
+              setPage(1);
+            }}
+          />
           {dateFields ? (
             <div key={resetSpin} style={{ display: 'contents' }}>
               {dateFields(

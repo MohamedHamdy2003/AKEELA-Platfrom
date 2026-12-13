@@ -87,7 +87,7 @@ before(async () => {
 
   await db.runMigrations({ transaction: 'all' });
   await db.query(
-    'TRUNCATE device_tokens, order_item_addons, order_items, orders, cart_item_addons, cart_items, carts, delivery_drivers, offers, product_addons, addons, products, categories, customer_addresses, auth_sessions, auth_challenges, admin_profiles, delivery_company_profiles, restaurant_profiles, customer_profiles, users RESTART IDENTITY',
+    'TRUNCATE device_tokens, order_item_addons, order_items, orders, cart_item_addons, cart_items, carts, delivery_drivers, offers, category_addons, product_addons, addons, products, categories, customer_addresses, auth_sessions, auth_challenges, admin_profiles, delivery_company_profiles, restaurant_profiles, customer_profiles, users RESTART IDENTITY',
   );
 
   // 1. Register & verify Customer
@@ -367,16 +367,11 @@ test('Feature 07 - Addons and Product Links Integration Tests', async (t) => {
       assert.ok(link1Res.body.data.addon);
       assert.equal(link1Res.body.data.addon.addon_name, 'Smoked Cheddar');
       assert.equal(link1Res.body.data.addon.is_active, true);
+      assert.equal(link1Res.body.data.addon.scope, 'products');
+      assert.deepEqual(link1Res.body.data.addon.linked_category_ids, []);
       assert.deepEqual(link1Res.body.data.addon.linked_product_ids, [prodA1Id]);
 
-      // 2b. While linked, deleting Addon 1 returns 409 CONFLICT
-      const blockedDelete = await api()
-        .delete(`/api/v1/restaurant/addons/${addonA1Id}`)
-        .set('Authorization', bearer(restaurantAToken));
-      assert.equal(blockedDelete.status, 409);
-      assert.equal(blockedDelete.body.error.code, 'CONFLICT');
-
-      // 2c. While linked, manual deactivation and reactivation via PATCH work
+      // 2b. Manual deactivation and reactivation via PATCH work while linked
       const manualOff = await api()
         .patch(`/api/v1/restaurant/addons/${addonA1Id}`)
         .set('Authorization', bearer(restaurantAToken))
@@ -477,6 +472,219 @@ test('Feature 07 - Addons and Product Links Integration Tests', async (t) => {
         .get(`/api/v1/restaurant/products/${prodA1Id}/addons`)
         .set('Authorization', bearer(restaurantBToken));
       assert.equal(unownedList.status, 404);
+    },
+  );
+
+  await t.test(
+    'Smart addon scopes (all, categories with auto-inheritance, products) and 1-click deletion',
+    async () => {
+      // Create a second category (Drinks) + product in Restaurant A
+      const drinksCatRes = await api()
+        .post('/api/v1/restaurant/categories')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_title: 'Drinks' });
+      assert.equal(drinksCatRes.status, 201);
+      const drinksCatId = drinksCatRes.body.data.cat_id as string;
+
+      const drinkProdRes = await api()
+        .post('/api/v1/restaurant/products')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_id: drinksCatId, prod_name: 'Cola', price: '20.00' });
+      assert.equal(drinkProdRes.status, 201);
+      const drinkProdId = drinkProdRes.body.data.prod_id as string;
+
+      // Get Burgers category ID
+      const catsRes = await api()
+        .get('/api/v1/restaurant/categories')
+        .set('Authorization', bearer(restaurantAToken));
+      const burgersCatId = catsRes.body.data.find(
+        (c: { cat_title: string }) => c.cat_title === 'Burgers',
+      ).cat_id as string;
+
+      // 1. Create restaurant-wide addon (scope='all') -> active immediately!
+      const globalAddonRes = await api()
+        .post('/api/v1/restaurant/addons')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({
+          addon_name: 'Garlic Dip',
+          addon_price: '8.00',
+          scope: 'all',
+        });
+      assert.equal(globalAddonRes.status, 201);
+      assert.equal(globalAddonRes.body.data.scope, 'all');
+      assert.equal(globalAddonRes.body.data.is_active, true);
+      const globalAddonId = globalAddonRes.body.data.addon_id as string;
+
+      // 2. Create category-scoped addon (scope='categories') for Burgers ONLY
+      const catAddonRes = await api()
+        .post('/api/v1/restaurant/addons')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({
+          addon_name: 'Bacon Strip',
+          addon_price: '25.00',
+          scope: 'categories',
+          category_ids: [burgersCatId],
+        });
+      assert.equal(catAddonRes.status, 201);
+      assert.equal(catAddonRes.body.data.scope, 'categories');
+      assert.equal(catAddonRes.body.data.is_active, true);
+      assert.deepEqual(catAddonRes.body.data.linked_category_ids, [
+        burgersCatId,
+      ]);
+      const catAddonId = catAddonRes.body.data.addon_id as string;
+
+      // 3. Public product details: Burger sees Garlic Dip + Bacon Strip + Pickles, Cola sees ONLY Garlic Dip!
+      const burgerPublic = await api().get(
+        `/api/v1/restaurants/${restaurantAId}/products/${prodA1Id}`,
+      );
+      assert.equal(burgerPublic.status, 200);
+      const burgerAddonIds = burgerPublic.body.data.addons.map(
+        (a: { addon_id: string }) => a.addon_id,
+      );
+      assert.ok(burgerAddonIds.includes(globalAddonId));
+      assert.ok(burgerAddonIds.includes(catAddonId));
+
+      const colaPublic = await api().get(
+        `/api/v1/restaurants/${restaurantAId}/products/${drinkProdId}`,
+      );
+      assert.equal(colaPublic.status, 200);
+      const colaAddonIds = colaPublic.body.data.addons.map(
+        (a: { addon_id: string }) => a.addon_id,
+      );
+      assert.ok(colaAddonIds.includes(globalAddonId));
+      assert.ok(!colaAddonIds.includes(catAddonId));
+
+      // 4. Adding a BRAND NEW product to Burgers automatically inherits Bacon Strip + Garlic Dip!
+      const newBurgerRes = await api()
+        .post('/api/v1/restaurant/products')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({
+          cat_id: burgersCatId,
+          prod_name: 'Double Smash',
+          price: '120.00',
+        });
+      assert.equal(newBurgerRes.status, 201);
+      const newBurgerPublic = await api().get(
+        `/api/v1/restaurants/${restaurantAId}/products/${newBurgerRes.body.data.prod_id}`,
+      );
+      const newBurgerAddonIds = newBurgerPublic.body.data.addons.map(
+        (a: { addon_id: string }) => a.addon_id,
+      );
+      assert.ok(newBurgerAddonIds.includes(globalAddonId));
+      assert.ok(newBurgerAddonIds.includes(catAddonId));
+
+      // 5. PUT product-level link on a category-scoped addon returns 409 CONFLICT
+      const blockedPut = await api()
+        .put(`/api/v1/restaurant/products/${prodA1Id}/addons/${catAddonId}`)
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ is_active: true });
+      assert.equal(blockedPut.status, 409);
+      assert.equal(blockedPut.body.error.code, 'CONFLICT');
+
+      // 6. Filter by scope returns exact subsets
+      const catScopedList = await api()
+        .get('/api/v1/restaurant/addons?scope=categories')
+        .set('Authorization', bearer(restaurantAToken));
+      assert.equal(catScopedList.status, 200);
+      assert.deepEqual(
+        catScopedList.body.data.map((a: { addon_id: string }) => a.addon_id),
+        [catAddonId],
+      );
+
+      // 7. Customer cart uses category-scoped addon; moving product out invalidates it,
+      //    and 1-click delete removes active cart_items AND cleans up empty parent carts.
+      const addCartRes = await api()
+        .post('/api/v1/cart/items')
+        .set('Authorization', bearer(customerToken))
+        .send({
+          prod_id: newBurgerRes.body.data.prod_id,
+          quantity: 1,
+          addons: [{ addon_id: catAddonId, quantity: 1 }],
+        });
+      assert.equal(addCartRes.status, 200);
+      assert.equal(addCartRes.body.data.items.length, 1);
+
+      // Moving newBurger out of Burgers into Drinks makes Burgers-only catAddon unavailable in cart
+      const moveOutRes = await api()
+        .patch(`/api/v1/restaurant/products/${newBurgerRes.body.data.prod_id}`)
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_id: drinksCatId });
+      assert.equal(moveOutRes.status, 200);
+      const cartAfterMove = await api()
+        .get('/api/v1/cart')
+        .set('Authorization', bearer(customerToken));
+      assert.equal(cartAfterMove.status, 200);
+      assert.equal(
+        cartAfterMove.body.data.items[0].addons[0].is_available,
+        false,
+      );
+
+      // Move back to Burgers and verify 1-click delete removes the cart_item AND empty parent cart row
+      await api()
+        .patch(`/api/v1/restaurant/products/${newBurgerRes.body.data.prod_id}`)
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_id: burgersCatId });
+
+      const delGlobal = await api()
+        .delete(`/api/v1/restaurant/addons/${globalAddonId}`)
+        .set('Authorization', bearer(restaurantAToken));
+      assert.equal(delGlobal.status, 200);
+      const delCat = await api()
+        .delete(`/api/v1/restaurant/addons/${catAddonId}`)
+        .set('Authorization', bearer(restaurantAToken));
+      assert.equal(delCat.status, 200);
+
+      const cartAfterDelete = await api()
+        .get('/api/v1/cart')
+        .set('Authorization', bearer(customerToken));
+      assert.equal(cartAfterDelete.status, 200);
+      assert.equal(cartAfterDelete.body.data.items.length, 0);
+      const remainingCarts = await db.query(
+        'SELECT COUNT(*)::int AS cnt FROM carts WHERE rest_id = $1',
+        [restaurantAId],
+      );
+      assert.equal(remainingCarts[0].cnt, 0);
+
+      // 8. Deleting a category auto-deactivates an orphaned scope='categories' addon
+      const tempCatRes = await api()
+        .post('/api/v1/restaurant/categories')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({ cat_title: 'Temp Sides' });
+      assert.equal(tempCatRes.status, 201);
+      const tempCatId = tempCatRes.body.data.cat_id as string;
+
+      const tempAddonRes = await api()
+        .post('/api/v1/restaurant/addons')
+        .set('Authorization', bearer(restaurantAToken))
+        .send({
+          addon_name: 'Temp Dip',
+          addon_price: '6.00',
+          scope: 'categories',
+          category_ids: [tempCatId],
+        });
+      assert.equal(tempAddonRes.status, 201);
+      assert.equal(tempAddonRes.body.data.is_active, true);
+      const tempAddonId = tempAddonRes.body.data.addon_id as string;
+
+      const delTempCat = await api()
+        .delete(`/api/v1/restaurant/categories/${tempCatId}`)
+        .set('Authorization', bearer(restaurantAToken));
+      assert.equal(delTempCat.status, 200);
+
+      const addonsAfterCatDel = await api()
+        .get('/api/v1/restaurant/addons?scope=categories&unlinked=true')
+        .set('Authorization', bearer(restaurantAToken));
+      assert.equal(addonsAfterCatDel.status, 200);
+      const orphaned = addonsAfterCatDel.body.data.find(
+        (a: { addon_id: string }) => a.addon_id === tempAddonId,
+      );
+      assert.ok(orphaned);
+      assert.equal(orphaned.is_active, false);
+      assert.deepEqual(orphaned.linked_category_ids, []);
+
+      await api()
+        .delete(`/api/v1/restaurant/addons/${tempAddonId}`)
+        .set('Authorization', bearer(restaurantAToken));
     },
   );
 });

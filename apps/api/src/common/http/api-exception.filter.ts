@@ -80,11 +80,28 @@ export class ApiExceptionFilter implements ExceptionFilter {
         driverError.table === 'users' ||
         driverError.constraint === 'uq_users_email' ||
         driverError.constraint === 'uq_users_phone';
+      const isProductNameConflict =
+        driverError.constraint === 'uq_products_rest_cat_name_norm';
+      const isCategoryTitleConflict =
+        driverError.constraint === 'uq_categories_rest_title' ||
+        driverError.constraint === 'uq_categories_rest_title_norm';
       status = 409;
       code = 'CONFLICT';
-      message = isUserIdentityConflict
-        ? 'An account with this email or phone already exists.'
-        : 'A conflicting record already exists.';
+      if (isUserIdentityConflict) {
+        message = 'An account with this email or phone already exists.';
+      } else if (isProductNameConflict) {
+        message = 'A product with this name already exists in this category.';
+        fields = {
+          prod_name: [
+            'A product with this name already exists in this category.',
+          ],
+        };
+      } else if (isCategoryTitleConflict) {
+        message =
+          'A category with this title already exists in your restaurant.';
+      } else {
+        message = 'A conflicting record already exists.';
+      }
     } else if (
       error instanceof QueryFailedError &&
       (error.driverError as { code?: string } | undefined)?.code === '23503'

@@ -285,6 +285,15 @@ export const statuses: Record<OrderStatus, string> = {
   Cancelled: 'ملغي',
   Failed: 'متعثر',
 };
+export const ORDER_STATUS_DOTS: Record<OrderStatus, string> = {
+  Pending: '#d97706',
+  Accepted: '#2563eb',
+  Picked_Up: '#7c3aed',
+  Delivered: '#008657',
+  Rejected: '#c3343f',
+  Cancelled: '#64748b',
+  Failed: '#dc2626',
+};
 export const deliveryStatuses: Record<OrderStatus, string> = {
   ...statuses,
   Accepted: 'بانتظار سائق',

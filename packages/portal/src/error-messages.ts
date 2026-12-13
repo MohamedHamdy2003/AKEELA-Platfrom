@@ -56,16 +56,28 @@ function translateConflictMessage(raw: string): string {
     return 'لا يمكن مسح التصنيف قبل نقل أو فك ربط جميع المنتجات بداخله.';
   }
   if (
+    lower.includes('product') &&
+    lower.includes('name') &&
+    (lower.includes('already exists') || lower.includes('duplicate'))
+  ) {
+    return 'يوجد منتج آخر بهذا الاسم داخل نفس التصنيف بالفعل.';
+  }
+  if (
     lower.includes('category') &&
+    !lower.includes('product') &&
     (lower.includes('already exists') || lower.includes('duplicate'))
   ) {
     return 'يوجد تصنيف آخر بهذا الاسم بالفعل.';
   }
-  if (lower.includes('cannot delete product') && lower.includes('linked')) {
+  if (
+    lower.includes('delete') &&
+    lower.includes('product') &&
+    lower.includes('linked')
+  ) {
     return 'لا يمكن مسح منتج مربوط بتصنيف. فك ربطه أولاً ثم أعد المحاولة.';
   }
-  if (lower.includes('cannot delete addon') && lower.includes('linked')) {
-    return 'لا يمكن مسح الإضافة أثناء ربطها بمنتجات. فك ربطها من جميع المنتجات أولاً.';
+  if (lower.includes('product-level links apply only to product-scoped')) {
+    return 'ربط الإضافة بمنتج محدد متاح فقط للإضافات ذات نطاق «منتجات محددة».';
   }
   if (lower.includes('admin') && lower.includes('already exists')) {
     return 'يوجد حساب إدارة بالفعل على المنصة.';
@@ -74,7 +86,8 @@ function translateConflictMessage(raw: string): string {
     (lower.includes('admin') || lower.includes('delivery')) &&
     (lower.includes('disable') ||
       lower.includes('inactive') ||
-      lower.includes('deactivate'))
+      lower.includes('deactivate') ||
+      lower.includes('must be active'))
   ) {
     return 'لا يمكن تعطيل حساب الإدارة أو شركة التوصيل.';
   }
@@ -133,6 +146,9 @@ const FIELD_LABELS: Record<string, string> = {
   price: 'السعر',
   addon_name: 'اسم الإضافة',
   addon_price: 'سعر الإضافة',
+  scope: 'نطاق التطبيق',
+  category_ids: 'التصنيفات',
+  product_ids: 'المنتجات',
   offer_title: 'اسم العرض',
   offer_description: 'وصف العرض',
   initial_price: 'السعر الأصلي',
@@ -198,10 +214,19 @@ export function translateFieldReason(field: string, reason: string): string {
     return 'لا يمكن تفعيل عرض منتهي الصلاحية. مدّد تاريخ نهاية العرض أولاً.';
   }
   if (
+    clean === 'prod_name' &&
+    (lower.includes('already exists') || lower.includes('duplicate'))
+  ) {
+    return 'اختر اسمًا مختلفًا أو غيّر التصنيف.';
+  }
+  if (
     lower.includes('assign a category before activating') ||
     lower.includes('link this product to a category before activating')
   ) {
     return 'اربط المنتج بتصنيف أولاً قبل تفعيله.';
+  }
+  if (lower.includes('link this addon to at least one category')) {
+    return 'اختر تصنيفًا واحدًا على الأقل قبل تفعيل الإضافة.';
   }
   if (lower.includes('link this addon to at least one product')) {
     return 'اربط الإضافة بمنتج واحد على الأقل قبل تفعيلها.';
@@ -212,8 +237,32 @@ export function translateFieldReason(field: string, reason: string): string {
   if (clean.includes('email')) {
     return 'أدخل بريدًا إلكترونيًا صحيحًا.';
   }
+  if (clean === 'phone_number') {
+    return 'أدخل رقم هاتف دوليًا يبدأ بـ + (8–15 رقمًا) أو خطًا ساخنًا من 4 إلى 6 أرقام.';
+  }
   if (clean.includes('phone')) {
     return 'أدخل رقم هاتف يبدأ بـ + ورمز الدولة (8–15 رقمًا).';
+  }
+  if (clean === 'scope') {
+    return 'اختر نطاقًا صحيحًا للإضافة (كل المنتجات أو تصنيفات محددة أو منتجات محددة).';
+  }
+  if (clean === 'category_ids') {
+    if (lower.includes('at most')) {
+      return 'يمكن اختيار 200 تصنيف كحد أقصى للإضافة الواحدة.';
+    }
+    if (lower.includes('set scope to')) {
+      return 'يجب اختيار نطاق «تصنيفات محددة» لربط التصنيفات بهذه الإضافة.';
+    }
+    return 'اختر تصنيفات صحيحة من تصنيفات المطعم.';
+  }
+  if (clean === 'product_ids') {
+    if (lower.includes('at most')) {
+      return 'يمكن اختيار 500 منتج كحد أقصى للإضافة الواحدة.';
+    }
+    if (lower.includes('set scope to')) {
+      return 'يجب اختيار نطاق «منتجات محددة» لربط المنتجات بهذه الإضافة.';
+    }
+    return 'اختر منتجات صحيحة من قائمة المطعم.';
   }
   if (clean === 'otp') {
     return 'أدخل رمز تحقق مكونًا من 6 أرقام.';
@@ -244,9 +293,6 @@ export function translateFieldReason(field: string, reason: string): string {
   }
   if (clean === 'has_whatsapp' || lower.includes('whatsapp requires')) {
     return 'تفعيل واتساب يتطلب رقمًا دوليًا يبدأ بـ + ورمز الدولة (مثل +2010...).';
-  }
-  if (clean === 'phone_number') {
-    return 'أدخل رقم هاتف دوليًا يبدأ بـ + (8–15 رقمًا) أو خطًا ساخنًا من 4 إلى 6 أرقام.';
   }
   if (clean === 'label') {
     return 'أدخل اسمًا واضحًا للرقم (من حرفين إلى 100 حرف).';

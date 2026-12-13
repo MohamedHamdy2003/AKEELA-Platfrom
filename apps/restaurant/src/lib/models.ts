@@ -61,11 +61,14 @@ export interface Product {
   price: string;
   is_active: boolean;
 }
+export type AddonScope = 'all' | 'categories' | 'products';
 export interface Addon {
   addon_id: string;
   addon_name: string;
   addon_price: string;
+  scope?: AddonScope;
   is_active: boolean;
+  linked_category_ids?: string[];
   linked_product_ids?: string[];
 }
 export interface ProductAddon {

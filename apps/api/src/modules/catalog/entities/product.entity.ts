@@ -33,6 +33,7 @@ import {
   'ck_products_unlinked_inactive',
   'cat_id IS NOT NULL OR is_active = false',
 )
+@Check('ck_products_name_trimmed', 'prod_name = btrim(prod_name)')
 export class Product {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })
   prod_id!: string;
