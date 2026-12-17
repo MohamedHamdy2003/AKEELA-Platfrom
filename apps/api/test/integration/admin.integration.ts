@@ -334,9 +334,10 @@ test('Feature 02 — Admin Accounts, Roles, Activation & Boundaries', async (t) 
       assert.ok(!JSON.stringify(listRes.body).includes(commonPassword));
 
       // Non-Admin cannot reveal restaurant portal password
+      const freshCustomerToken = await loginUser(customerEmail);
       const forbiddenPass = await api()
         .get(`/api/v1/admin/restaurants/${restaurantId}/password`)
-        .set('Authorization', bearer(customerToken));
+        .set('Authorization', bearer(freshCustomerToken));
       assert.equal(forbiddenPass.status, 403);
 
       // Admin reveals initial registered password with no-store header
