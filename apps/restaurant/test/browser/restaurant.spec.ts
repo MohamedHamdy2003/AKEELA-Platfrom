@@ -315,24 +315,30 @@ test('offers use Cairo dates and decimal strings; orders filter only supported s
     .getByRole('navigation')
     .getByRole('button', { name: 'الطلبات', exact: true })
     .click();
-  const [rstStatusBox, rstDayBox, rstResetBox, rstFilterPadBottom] =
-    await Promise.all([
-      page.getByRole('combobox', { name: 'الحالة', exact: true }).boundingBox(),
-      page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
-      page
-        .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
-        .boundingBox(),
-      page
-        .locator('.filter-bar')
-        .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom)),
-    ]);
-  expect(rstFilterPadBottom).toBeGreaterThanOrEqual(14);
-  expect(rstStatusBox && rstDayBox && rstResetBox).toBeTruthy();
-  expect(Math.abs(rstStatusBox!.y - rstDayBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(rstResetBox!.y - rstDayBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(rstResetBox!.height - rstDayBox!.height)).toBeLessThanOrEqual(
-    1,
-  );
+  await expect
+    .poll(async () => {
+      const [rstStatusBox, rstDayBox, rstResetBox, rstFilterPadBottom] =
+        await Promise.all([
+          page
+            .getByRole('combobox', { name: 'الحالة', exact: true })
+            .boundingBox(),
+          page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
+          page
+            .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
+            .boundingBox(),
+          page
+            .locator('.filter-bar')
+            .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom)),
+        ]);
+      if (!rstStatusBox || !rstDayBox || !rstResetBox) return false;
+      return (
+        rstFilterPadBottom >= 14 &&
+        Math.abs(rstStatusBox.y - rstDayBox.y) <= 1 &&
+        Math.abs(rstResetBox.y - rstDayBox.y) <= 1 &&
+        Math.abs(rstResetBox.height - rstDayBox.height) <= 1
+      );
+    })
+    .toBe(true);
   await page.getByRole('combobox', { name: 'الحالة', exact: true }).click();
   await page.locator('[role="option"][data-value="Accepted"]').click();
   await expect(page.getByRole('row')).toHaveCount(2);
