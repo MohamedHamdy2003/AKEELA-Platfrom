@@ -73,6 +73,7 @@ Features 01-17 are implemented. Docker/Caddy and CI/CD are deployed on Hostinger
 | PATCH | `/admin/users/{user_id}/activity` | Enable or disable login for an account. |
 | GET | `/admin/restaurants` | List restaurant owners and profiles; filter by activation status for review. |
 | PATCH | `/admin/restaurants/{rest_id}/activation` | Activate, suspend, or reactivate a restaurant. |
+| GET | `/admin/restaurants/{rest_id}/password` | Reveal the AES-256-GCM encrypted portal password for a restaurant account (Admin only, `Cache-Control: no-store`). |
 
 ## 03. Customer Addresses
 
@@ -396,8 +397,8 @@ JWT goes in handshake auth.token; namespace /orders, transport websocket, path /
 **Rules**
 
 - `GET /support/phones` is public (no JWT required) so customers can reach support before login, during password recovery, or from in-app help screens. Returns active support phone numbers ordered by `display_order ASC, phone_id ASC`.
-- Supports international E.164 numbers (`+2010...`, 8–15 digits) as well as 4–6 digit short hotlines (`19xxx`). Spaces, dashes, and Arabic/Persian numerals are normalized on input.
-- `has_whatsapp = true` requires an international `+` number (`422 VALIDATION_ERROR` otherwise). Duplicate phone numbers return `409 CONFLICT`.
+- Supports local or international phone numbers (4–15 digits, optional leading `+`, e.g. `01001234567`, `+2010...`, or `19123`). Spaces, dashes, and Arabic/Persian numerals are normalized on input.
+- `has_whatsapp = true` requires an 8–15 digit phone number (with or without `+`; `422 VALIDATION_ERROR` otherwise). Duplicate phone numbers return `409 CONFLICT`.
 - Admin routes (`/admin/support/phones*`) require an active verified `Admin` account to list (all or filtered by `is_active`), create, edit, reorder (`display_order` normalized `1..N`), toggle visibility, and delete support numbers. Every Admin mutation invalidates the short public cache immediately.
 
 | Method | Route | Purpose |

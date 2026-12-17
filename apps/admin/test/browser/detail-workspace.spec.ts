@@ -147,12 +147,12 @@ for (const width of [1536, 390]) {
     await page
       .getByRole('row')
       .filter({
-        has: page.getByRole('cell', { name: 'مالك المطعم', exact: true }),
+        has: page.getByRole('cell', { name: 'سارة محمود', exact: true }),
       })
       .getByRole('button', { name: 'عرض الحساب' })
       .click();
     await expect(
-      pane.getByRole('heading', { name: 'مالك المطعم', exact: true }),
+      pane.getByRole('heading', { name: 'سارة محمود', exact: true }),
     ).toBeVisible();
     await expect(
       pane.getByRole('region', { name: 'بيانات الملف' }),
@@ -203,10 +203,10 @@ test('switching accounts during exit cancels the old close and never renders sta
       has: page.getByRole('cell', { name: 'عميل أكيلة', exact: true }),
     })
     .getByRole('button', { name: 'عرض الحساب' });
-  const owner = page
+  const secondCustomer = page
     .getByRole('row')
     .filter({
-      has: page.getByRole('cell', { name: 'مالك المطعم', exact: true }),
+      has: page.getByRole('cell', { name: 'سارة محمود', exact: true }),
     })
     .getByRole('button', { name: 'عرض الحساب' });
   await customer.click();
@@ -217,9 +217,9 @@ test('switching accounts during exit cancels the old close and never renders sta
   await pane.getByRole('button', { name: 'إغلاق تفاصيل الحساب' }).click();
   await expect(pane).toHaveAttribute('data-closing', 'true');
   // A quick tap can arrive before the list's layout transition has settled.
-  await owner.dispatchEvent('click');
+  await secondCustomer.dispatchEvent('click');
   await expect(
-    pane.getByRole('heading', { name: 'مالك المطعم', exact: true }),
+    pane.getByRole('heading', { name: 'سارة محمود', exact: true }),
   ).toBeVisible();
   await expect(
     pane.getByRole('heading', { name: 'عميل أكيلة', exact: true }),

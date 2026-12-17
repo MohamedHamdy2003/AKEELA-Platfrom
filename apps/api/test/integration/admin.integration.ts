@@ -329,6 +329,61 @@ test('Feature 02 — Admin Accounts, Roles, Activation & Boundaries', async (t) 
       assert.ok(item);
       assert.equal(item.profile.activation_status, 'Pending');
       assert.equal(item.owner.email, restaurantEmail);
+      assert.equal(item.has_saved_password, true);
+      assert.equal(item.profile.portal_password_enc, undefined);
+      assert.ok(!JSON.stringify(listRes.body).includes(commonPassword));
+
+      // Non-Admin cannot reveal restaurant portal password
+      const forbiddenPass = await api()
+        .get(`/api/v1/admin/restaurants/${restaurantId}/password`)
+        .set('Authorization', bearer(customerToken));
+      assert.equal(forbiddenPass.status, 403);
+
+      // Admin reveals initial registered password with no-store header
+      const initialPass = await api()
+        .get(`/api/v1/admin/restaurants/${restaurantId}/password`)
+        .set('Authorization', bearer(adminToken));
+      assert.equal(initialPass.status, 200);
+      assert.match(initialPass.headers['cache-control'] ?? '', /no-store/i);
+      assert.equal(initialPass.body.data.rest_id, restaurantId);
+      assert.equal(initialPass.body.data.email, restaurantEmail);
+      assert.equal(initialPass.body.data.password, commonPassword);
+
+      // When the restaurant owner changes their password, Admin immediately sees the new password
+      await db.query(
+        `UPDATE users SET email_verified_at = NOW() WHERE email = $1`,
+        [restaurantEmail],
+      );
+      const restTokenBefore = await loginUser(restaurantEmail, commonPassword);
+      const updatedRestPassword = 'UpdatedRestPass!2026';
+      const changeRes = await api()
+        .patch('/api/v1/me/password')
+        .set('Authorization', bearer(restTokenBefore))
+        .send({
+          current_password: commonPassword,
+          new_password: updatedRestPassword,
+        });
+      assert.equal(changeRes.status, 200);
+
+      const updatedPass = await api()
+        .get(`/api/v1/admin/restaurants/${restaurantId}/password`)
+        .set('Authorization', bearer(adminToken));
+      assert.equal(updatedPass.status, 200);
+      assert.equal(updatedPass.body.data.password, updatedRestPassword);
+
+      // Restore original password so any subsequent test steps remain unaffected
+      const restTokenAfter = await loginUser(
+        restaurantEmail,
+        updatedRestPassword,
+      );
+      await api()
+        .patch('/api/v1/me/password')
+        .set('Authorization', bearer(restTokenAfter))
+        .send({
+          current_password: updatedRestPassword,
+          new_password: commonPassword,
+        })
+        .expect(200);
 
       // Activate restaurant
       const activateRes = await api()

@@ -29,15 +29,21 @@ for (const width of [1536, 390])
       .click();
     await expect(page.locator('input[type=date]')).toHaveCount(0);
     if (width === 1536) {
-      const [statusBox, dayBox, resetBox] = await Promise.all([
-        page.getByLabel('حالة الطلب', { exact: true }).boundingBox(),
-        page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
-        page
-          .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
-          .boundingBox(),
-      ]);
-      expect(statusBox && dayBox && resetBox).toBeTruthy();
-      expect(Math.abs(statusBox!.y - dayBox!.y)).toBeLessThanOrEqual(1);
+      const [searchBox, sortBox, statusBox, dayBox, resetBox] =
+        await Promise.all([
+          page.getByLabel('بحث برقم الطلب', { exact: true }).boundingBox(),
+          page.getByLabel('ترتيب حسب', { exact: true }).boundingBox(),
+          page.getByLabel('حالة الطلب', { exact: true }).boundingBox(),
+          page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
+          page
+            .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
+            .boundingBox(),
+        ]);
+      expect(
+        searchBox && sortBox && statusBox && dayBox && resetBox,
+      ).toBeTruthy();
+      expect(Math.abs(searchBox!.y - statusBox!.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(sortBox!.y - statusBox!.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(resetBox!.y - dayBox!.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(resetBox!.height - dayBox!.height)).toBeLessThanOrEqual(
         1,
@@ -78,17 +84,21 @@ for (const width of [1536, 390])
       )
       .toBe(true);
     if (width === 1536) {
-      const [statusBoxAfter, dayBoxAfter, resetBoxAfter] = await Promise.all([
-        page.getByLabel('حالة الطلب', { exact: true }).boundingBox(),
-        page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
-        page
-          .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
-          .boundingBox(),
-      ]);
-      expect(statusBoxAfter && dayBoxAfter && resetBoxAfter).toBeTruthy();
-      expect(Math.abs(statusBoxAfter!.y - dayBoxAfter!.y)).toBeLessThanOrEqual(
-        1,
-      );
+      const [searchBoxAfter, statusBoxAfter, dayBoxAfter, resetBoxAfter] =
+        await Promise.all([
+          page.getByLabel('بحث برقم الطلب', { exact: true }).boundingBox(),
+          page.getByLabel('حالة الطلب', { exact: true }).boundingBox(),
+          page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
+          page
+            .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
+            .boundingBox(),
+        ]);
+      expect(
+        searchBoxAfter && statusBoxAfter && dayBoxAfter && resetBoxAfter,
+      ).toBeTruthy();
+      expect(
+        Math.abs(searchBoxAfter!.y - statusBoxAfter!.y),
+      ).toBeLessThanOrEqual(1);
       expect(Math.abs(resetBoxAfter!.y - dayBoxAfter!.y)).toBeLessThanOrEqual(
         1,
       );

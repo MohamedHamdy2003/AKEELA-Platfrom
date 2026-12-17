@@ -231,7 +231,7 @@ function AdminWorkspace() {
             <>
               <PageTitle
                 title="المستخدمون"
-                description="الحسابات والأدوار وحالة النشاط."
+                description="حسابات العملاء وحالة النشاط."
               />
               <Users />
             </>

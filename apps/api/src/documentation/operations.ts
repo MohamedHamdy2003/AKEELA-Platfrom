@@ -251,6 +251,15 @@ export const operations: OperationDoc[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/admin/restaurants/{rest_id}/password',
+    tag: '02. Admin — Accounts',
+    summary:
+      'Reveal the decrypted portal password for a restaurant account (Admin only, no-store).',
+    status: 200,
+    model: 'RestaurantPortalCredentials',
+  },
+  {
+    method: 'get',
     path: '/api/v1/customer/addresses',
     tag: '03. Customer Addresses',
     summary: 'List saved addresses.',

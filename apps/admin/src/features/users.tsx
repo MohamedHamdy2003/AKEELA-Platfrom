@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, query } from '@akeela/portal/api';
-import {
-  CustomSelect,
-  type CustomSelectOption,
-} from '@akeela/portal/custom-select';
+import { CustomSelect } from '@akeela/portal/custom-select';
 import type { User } from '@akeela/portal/models';
 import {
   Confirm,
@@ -44,7 +41,6 @@ export function Users({
     };
   }, []);
   const [page, setPage] = useState(1),
-    [role, setRole] = useState(''),
     [active, setActive] = useState(''),
     [id, setId] = useState<string | null>(null),
     [verifyTarget, setVerifyTarget] = useState<User | null>(null),
@@ -56,7 +52,7 @@ export function Users({
         query({
           page,
           per_page: 10,
-          role: companyOnly ? 'Delivery_Company' : role,
+          role: companyOnly ? 'Delivery_Company' : 'Customer',
           is_active: active,
         }),
       revision + tick,
@@ -203,34 +199,6 @@ export function Users({
         }
       >
         <div className="filters">
-          {!companyOnly && (
-            <CustomSelect
-              label="نوع الحساب"
-              size="sm"
-              value={role}
-              options={[
-                { value: '', label: 'جميع الأدوار' },
-                ...Object.entries(roles).map(
-                  ([value, label]): CustomSelectOption => ({
-                    value,
-                    label,
-                    dotColor:
-                      value === 'Admin'
-                        ? '#0e352a'
-                        : value === 'Restaurant'
-                          ? '#008657'
-                          : value === 'Delivery_Company'
-                            ? '#1b5ca8'
-                            : '#64748b',
-                  }),
-                ),
-              ]}
-              onChange={(next) => {
-                setRole(next);
-                setPage(1);
-              }}
-            />
-          )}
           <CustomSelect
             label="نشاط الحساب"
             size="sm"
@@ -245,12 +213,11 @@ export function Users({
               setPage(1);
             }}
           />
-          {((!companyOnly && role) || active) && (
+          {active && (
             <button
               type="button"
               className="button filters-reset"
               onClick={() => {
-                if (!companyOnly) setRole('');
                 setActive('');
                 setPage(1);
               }}
@@ -262,7 +229,7 @@ export function Users({
         <ResourceState
           resource={resource}
           empty={!!resource.result && !resource.result.data.length}
-          skeleton={<TableSkeleton columns={6} />}
+          skeleton={<TableSkeleton columns={5} />}
         >
           <section className="panel">
             <div className="table-scroll">
@@ -272,7 +239,6 @@ export function Users({
                     <th className="user-id-column">الرقم</th>
                     <th>الاسم</th>
                     <th>البريد الإلكتروني</th>
-                    <th>الدور</th>
                     <th>الحساب</th>
                     <th>التفاصيل</th>
                   </tr>
@@ -299,7 +265,6 @@ export function Users({
                           />
                         </div>
                       </td>
-                      <td>{roles[row.role]}</td>
                       <td>
                         <ActivityBadge active={row.is_active} />
                       </td>

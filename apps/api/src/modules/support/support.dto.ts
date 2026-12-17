@@ -13,8 +13,8 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-export const E164_PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
-export const SUPPORT_PHONE_PATTERN = /^(?:\+[1-9]\d{7,14}|[1-9]\d{3,5})$/;
+export const WHATSAPP_PHONE_PATTERN = /^\+?\d{8,15}$/;
+export const SUPPORT_PHONE_PATTERN = /^\+?\d{4,15}$/;
 
 const EASTERN_ARABIC = '٠١٢٣٤٥٦٧٨٩';
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
@@ -78,16 +78,15 @@ export class CreateSupportPhoneDto {
   @ApiProperty({
     type: 'string',
     description:
-      'Support phone number in international E.164 format (+2010...) or a 4-6 digit hotline (e.g. 19123). Spaces and dashes are stripped.',
-    pattern: '^(\\+[1-9][0-9]{7,14}|[1-9][0-9]{3,5})$',
-    example: '+201001234567',
+      'Support phone number (4-15 digits, optional leading +; e.g. 01001234567, +201001234567, or 19123). Spaces and dashes are stripped.',
+    pattern: '^\\+?[0-9]{4,15}$',
+    example: '01001234567',
     required: true,
   })
   @Transform(({ value }: { value: unknown }) => normalizeSupportPhone(value))
   @IsString({ message: 'Enter the phone number as text.' })
   @Matches(SUPPORT_PHONE_PATTERN, {
-    message:
-      'Enter an international phone number starting with + (8-15 digits) or a 4-6 digit hotline.',
+    message: 'Enter a valid phone number (4-15 digits, optional leading +).',
   })
   phone_number!: string;
 
@@ -95,7 +94,7 @@ export class CreateSupportPhoneDto {
     type: 'boolean',
     default: false,
     description:
-      'Whether this number also accepts WhatsApp messages (requires international + format).',
+      'Whether this number also accepts WhatsApp messages (requires an 8-15 digit phone number).',
     example: true,
   })
   @IsOptional()
@@ -162,23 +161,22 @@ export class UpdateSupportPhoneDto {
   @ApiPropertyOptional({
     type: 'string',
     description:
-      'Updated phone number in international E.164 format (+2010...) or a 4-6 digit hotline.',
-    pattern: '^(\\+[1-9][0-9]{7,14}|[1-9][0-9]{3,5})$',
-    example: '+201009876543',
+      'Updated phone number (4-15 digits, optional leading +; e.g. 01001234567, +201001234567, or 19123).',
+    pattern: '^\\+?[0-9]{4,15}$',
+    example: '01009876543',
   })
   @ValidateIf((_o, value: unknown) => value !== undefined)
   @Transform(({ value }: { value: unknown }) => normalizeSupportPhone(value))
   @IsString({ message: 'Enter the phone number as text.' })
   @Matches(SUPPORT_PHONE_PATTERN, {
-    message:
-      'Enter an international phone number starting with + (8-15 digits) or a 4-6 digit hotline.',
+    message: 'Enter a valid phone number (4-15 digits, optional leading +).',
   })
   phone_number?: string;
 
   @ApiPropertyOptional({
     type: 'boolean',
     description:
-      'Whether this number accepts WhatsApp messages (requires international + format).',
+      'Whether this number accepts WhatsApp messages (requires an 8-15 digit phone number).',
     example: true,
   })
   @ValidateIf((_o, value: unknown) => value !== undefined)

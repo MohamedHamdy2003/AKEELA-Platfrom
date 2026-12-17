@@ -208,6 +208,29 @@ test('Features 13-14: restaurant acceptance and assigned delivery', async (t) =>
         .set('Authorization', auth(1))
         .expect(200);
       assert.equal(list.body.meta.total, 1);
+      const adminList = await api()
+        .get('/api/v1/admin/orders?sort=order_id_asc')
+        .set('Authorization', auth(5))
+        .expect(200);
+      assert.equal(adminList.body.data.length, 1);
+      assert.equal(adminList.body.data[0].order_id, id);
+      assert.equal(typeof adminList.body.data[0].rest_title, 'string');
+      assert.ok(adminList.body.data[0].rest_title.length > 0);
+      const searched = await api()
+        .get(`/api/v1/admin/orders?order_id=${encodeURIComponent('#' + id)}`)
+        .set('Authorization', auth(5))
+        .expect(200);
+      assert.equal(searched.body.data.length, 1);
+      assert.equal(searched.body.data[0].order_id, id);
+      const searchedMiss = await api()
+        .get('/api/v1/admin/orders?order_id=999999')
+        .set('Authorization', auth(5))
+        .expect(200);
+      assert.equal(searchedMiss.body.data.length, 0);
+      await api()
+        .get('/api/v1/admin/orders?sort=invalid_sort')
+        .set('Authorization', auth(5))
+        .expect(422);
       await api()
         .get(`/api/v1/admin/orders/${id}`)
         .set('Authorization', auth(5))

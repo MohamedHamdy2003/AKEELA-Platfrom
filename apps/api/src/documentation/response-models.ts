@@ -402,7 +402,16 @@ export const responseModels: Record<string, SchemaObject> = {
     },
     'Informational current totals, not a reservation. address_id is null for a one-time address.',
   ),
-  OrderSummary: object(summary),
+  OrderSummary: {
+    ...object(summary),
+    properties: {
+      ...summary,
+      rest_title: text(
+        'Restaurant display name when included in operational listings.',
+        true,
+      ),
+    },
+  },
   OrderItemAddon: object({
     order_item_addon_id: id,
     ...addonSnapshot,
@@ -761,6 +770,17 @@ export const responseModels: Record<string, SchemaObject> = {
       nullable: true,
     },
     profile: ref('RestaurantAccountProfile'),
+    has_saved_password: bool,
+  }),
+  RestaurantPortalCredentials: object({
+    rest_id: id,
+    email: { type: 'string', format: 'email', nullable: true },
+    password: {
+      type: 'string',
+      nullable: true,
+      description:
+        'Decrypted restaurant portal password stored in AES-256-GCM vault (Restaurant accounts only).',
+    },
   }),
   RestaurantDashboard: object({
     rest_id: id,

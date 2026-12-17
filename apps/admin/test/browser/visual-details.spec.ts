@@ -24,6 +24,11 @@ for (const width of [1536, 390]) {
     await expect(
       page.getByRole('columnheader', { name: 'الرقم' }),
     ).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'الدور' })).toHaveCount(
+      0,
+    );
+    await expect(page.getByLabel('نوع الحساب', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('مالك المطعم', { exact: true })).toHaveCount(0);
     const row = page.getByRole('row').filter({
       has: page.getByRole('cell', { name: 'عميل أكيلة', exact: true }),
     });
@@ -58,12 +63,12 @@ for (const width of [1536, 390]) {
       'border-color',
       border.color,
     );
-    const select = page.getByLabel('نوع الحساب', { exact: true });
+    const select = page.getByLabel('نشاط الحساب', { exact: true });
     await expect(select).toHaveAttribute('role', 'combobox');
     await expect(select.locator('.cs-chevron')).toBeVisible();
     await select.click();
     await expect(
-      page.getByRole('listbox', { name: 'نوع الحساب' }),
+      page.getByRole('listbox', { name: 'نشاط الحساب' }),
     ).toBeVisible();
     await page.screenshot({
       path: join(tmpdir(), `akeela-admin-user-details-${width}.png`),
@@ -71,11 +76,14 @@ for (const width of [1536, 390]) {
       animations: 'disabled',
     });
     await Promise.all([
-      page.waitForRequest(
-        (request) =>
-          new URL(request.url()).searchParams.get('role') === 'Customer',
-      ),
-      page.locator('[role="option"][data-value="Customer"]').click(),
+      page.waitForRequest((request) => {
+        const u = new URL(request.url());
+        return (
+          u.searchParams.get('role') === 'Customer' &&
+          u.searchParams.get('is_active') === 'true'
+        );
+      }),
+      page.locator('[role="option"][data-value="true"]').click(),
     ]);
     expect(
       await page.evaluate(

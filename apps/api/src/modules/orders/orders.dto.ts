@@ -13,11 +13,33 @@ import { QuoteDto } from '../cart/cart.dto';
 import { PaginationQuery } from '../users/admin.dto';
 import { ORDER_STATUSES, OrderStatus } from './entities/order.entity';
 
+const EASTERN_ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+
 const trimNullableNotes = ({ value }: { value: unknown }) => {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
   return trimmed.length ? trimmed : null;
 };
+
+export function normalizeOrderIdQuery(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const cleaned = value
+    .replace(/[٠-٩]/g, (d) => String(EASTERN_ARABIC_DIGITS.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)))
+    .trim()
+    .replace(/^#+/, '')
+    .trim();
+  return cleaned.length ? cleaned : undefined;
+}
+
+export const OPERATIONAL_ORDER_SORTS = [
+  'newest',
+  'oldest',
+  'order_id_desc',
+  'order_id_asc',
+] as const;
+export type OperationalOrderSort = (typeof OPERATIONAL_ORDER_SORTS)[number];
 
 export class CheckoutDto extends QuoteDto {
   @ApiProperty({
@@ -129,6 +151,35 @@ export class OperationalOrdersQuery extends PaginationQuery {
   @IsOptional()
   @Matches(/^[1-9]\d{0,18}$/, { message: 'Enter a valid restaurant ID.' })
   rest_id?: string;
+
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Optional exact order ID search filter (accepts optional leading # and Arabic/Persian digits).',
+    nullable: true,
+    pattern: '^[1-9]\\d{0,18}$',
+    example: '1248',
+    required: false,
+  })
+  @Transform(({ value }: { value: unknown }) => normalizeOrderIdQuery(value))
+  @IsOptional()
+  @Matches(/^[1-9]\d{0,18}$/, { message: 'Enter a valid order ID.' })
+  order_id?: string;
+
+  @ApiProperty({
+    type: 'string',
+    description:
+      'Optional sort order: newest (default, created_at DESC), oldest (created_at ASC), order_id_desc, or order_id_asc.',
+    nullable: true,
+    enum: ['newest', 'oldest', 'order_id_desc', 'order_id_asc'],
+    example: 'newest',
+    required: false,
+  })
+  @IsOptional()
+  @IsIn(OPERATIONAL_ORDER_SORTS, {
+    message: 'Choose newest, oldest, order_id_desc, or order_id_asc.',
+  })
+  sort?: OperationalOrderSort;
 }
 export class AssignDriverDto {
   @ApiProperty({
