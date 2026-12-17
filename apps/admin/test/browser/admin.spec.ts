@@ -233,10 +233,13 @@ test('restaurants table displays email and masked password with eye reveal and c
       name: 'نسخ كلمة مرور مطعم بيت الشواية',
     });
     await copyPassBtn.click();
-    const copied = await page.evaluate(
-      () => (window as unknown as { __copied: string[] }).__copied,
-    );
-    expect(copied).toContain('RestSecret_2026');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { __copied: string[] }).__copied,
+        ),
+      )
+      .toContain('RestSecret_2026');
 
     const hideBtn = row.getByRole('button', {
       name: 'إخفاء كلمة مرور مطعم بيت الشواية',
