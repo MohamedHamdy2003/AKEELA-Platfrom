@@ -1,11 +1,28 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { SwrCache } from '../../common/cache/swr-cache';
+import {
+  ClientFeedSeedStore,
+  gumbelPerturbedScore,
+} from '../../common/ranking/probabilistic-ranker';
 import { Environment } from '../../config/environment';
 import { PublicRestaurantResponse } from './catalog.dto';
 
-const FEED_CACHE_TTL_MS = 20_000;
-const FEED_CACHE_MAX_ENTRIES = 100;
+const FEED_FRESH_TTL_MS = 30_000;
+const FEED_STALE_TTL_MS = 90_000;
+const SCORED_POOL_LIMIT = 1000;
+const POOL_CACHE_KEY = 'restaurants:scored-pool:v1';
+
+/**
+ * Gumbel-Max temperature controlling exploration vs exploitation on Home feed.
+ * With scores in [0..100], T=14 gives:
+ *  - equal scores (Δ=0): 50% / 50% rotation
+ *  - +15 pts edge:       ~75% / 25% (leader wins ~3 of 4 refreshes)
+ *  - +30 pts edge:       ~90% / 10%
+ *  - +45 pts edge:       ~96% / 4%
+ */
+export const RESTAURANT_RANK_TEMPERATURE = 14;
 
 const cairoClockFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Cairo',
@@ -25,40 +42,81 @@ interface RawRestaurantFeedRow {
   latitude: string;
   opens_at: string;
   closes_at: string;
+  created_at: Date | string;
   is_open: boolean;
+  has_menu: boolean;
   active_offers_count: number | string;
+  rank_score: number | string;
   total_matches: number | string;
+}
+
+interface CachedRestaurantEntry {
+  rest_id: string;
+  rest_id_big: bigint;
+  rest_title: string;
+  rest_description: string | null;
+  rest_image_url_mobile: string | null;
+  rest_address: string;
+  longitude: string;
+  latitude: string;
+  opens_at: string;
+  closes_at: string;
+  created_at_ms: number;
+  has_menu: boolean;
+  active_offers_count: number;
+  rank_score: number;
+}
+
+interface ScoredRestaurantPool {
+  entries: CachedRestaurantEntry[];
+  totalMatches: number;
+  truncated: boolean;
+}
+
+function normalizeTimeHms(value: string): string {
+  return value.length === 5 ? `${value}:00` : value;
+}
+
+function isOpenAtCairoTime(
+  opensAt: string,
+  closesAt: string,
+  cairoTime: string,
+): boolean {
+  const opens = normalizeTimeHms(opensAt);
+  const closes = normalizeTimeHms(closesAt);
+  if (opens < closes) {
+    return cairoTime >= opens && cairoTime < closes;
+  }
+  return cairoTime >= opens || cairoTime < closes;
 }
 
 function isOpenSql(cairoParam: string): string {
   return `(CASE WHEN r.opens_at < r.closes_at THEN (${cairoParam}::time >= r.opens_at AND ${cairoParam}::time < r.closes_at) ELSE (${cairoParam}::time >= r.opens_at OR ${cairoParam}::time < r.closes_at) END)`;
 }
 
+function compareBigIntDesc(a: bigint, b: bigint): number {
+  return a > b ? -1 : a < b ? 1 : 0;
+}
+
 /**
- * Serves the Home Page restaurants list ranked by a composite score:
- * - Hard priority: open now (Africa/Cairo) first, then restaurants with an active sellable menu.
- * - Composite score (0..100):
- *   1) Recent demand & 7-day momentum (up to 40 pts, log-dampened)
- *   2) Fulfillment reliability with Bayesian smoothing (up to 20 pts; penalizes Rejected/Failed, not customer Cancelled)
- *   3) Repeat-customer loyalty over last 30 days (up to 10 pts)
- *   4) Active offers & card readiness: active offer (+8), restaurant image (+4), >= 5 active products (+3) (up to 15 pts)
- *   5) Cold-start discovery boost for first 14 days when menu is non-empty (up to 15 pts)
- *
- * Also computes active_offers_count server-side from currently active in-window offers.
+ * Serves the Home Page restaurants feed using:
+ * 1. A single SWR-cached scored pool (30s fresh / 90s stale + request coalescing,
+ *    zero SQL `ORDER BY RANDOM()`), serving all pages & `open_only` filters from 1 query.
+ * 2. Live Africa/Cairo `is_open` evaluation on every read (exact to the second).
+ * 3. Hard business tiers (`is_open DESC`, `has_menu DESC`) strictly preserved.
+ * 4. Temperature-scaled Gumbel-Max (Plackett-Luce weighted sampling without replacement)
+ *    inside each tier in non-test environments so higher-scored restaurants have higher
+ *    probability of leading while every pull-to-refresh rotates discovery naturally,
+ *    with per-client seed pinning keeping page 1 -> page 2 -> page N duplicate-free.
  */
 @Injectable()
 export class RestaurantsFeedService {
-  private readonly cache = new Map<
-    string,
-    {
-      expiresAt: number;
-      value: { items: PublicRestaurantResponse[]; total: number };
-    }
-  >();
-  private readonly inflight = new Map<
-    string,
-    Promise<{ items: PublicRestaurantResponse[]; total: number }>
-  >();
+  private readonly poolCache = new SwrCache<ScoredRestaurantPool>({
+    freshTtlMs: FEED_FRESH_TTL_MS,
+    staleTtlMs: FEED_STALE_TTL_MS,
+    maxEntries: 4,
+  });
+  private readonly seedStore = new ClientFeedSeedStore();
 
   constructor(
     private readonly dataSource: DataSource,
@@ -66,77 +124,108 @@ export class RestaurantsFeedService {
   ) {}
 
   invalidate(): void {
-    this.cache.clear();
+    this.poolCache.invalidateAll();
   }
 
   async listPublicRestaurantsFeed(options: {
     skip: number;
     take: number;
     openOnly?: boolean;
+    clientKey?: string;
+    seed?: number;
+    deterministic?: boolean;
   }): Promise<{ items: PublicRestaurantResponse[]; total: number }> {
     const openOnly = options.openOnly ?? false;
-    if (
-      this.config.get('NODE_ENV', { infer: true }) === 'test' ||
-      options.skip > 200 ||
-      options.take > 50
-    ) {
-      return this.queryFeed({
+    const isTest = this.config.get('NODE_ENV', { infer: true }) === 'test';
+
+    const pool = await this.poolCache.getOrLoad(
+      POOL_CACHE_KEY,
+      () => this.queryScoredPool(),
+      { enabled: !isTest },
+    );
+
+    // Fallback for ultra-deep pagination if the city ever exceeds SCORED_POOL_LIMIT.
+    if (pool.truncated && options.skip + options.take > pool.entries.length) {
+      return this.queryDirectSlice({
         skip: options.skip,
         take: options.take,
         openOnly,
       });
     }
 
-    const cacheKey = `${options.skip}:${options.take}:${openOnly ? '1' : '0'}`;
-    const nowMs = Date.now();
-    const hit = this.cache.get(cacheKey);
-    if (hit && hit.expiresAt > nowMs) return hit.value;
-    if (hit) this.cache.delete(cacheKey);
+    const cairoTime = cairoClockFormatter.format(new Date());
+    const useProbabilistic =
+      options.seed !== undefined || (!isTest && options.deterministic !== true);
+    const seed = useProbabilistic
+      ? this.seedStore.resolveSeed(
+          options.clientKey,
+          options.skip,
+          options.seed,
+        )
+      : null;
 
-    const pending = this.inflight.get(cacheKey);
-    if (pending) return pending;
+    const candidates: Array<{
+      entry: CachedRestaurantEntry;
+      isOpen: boolean;
+      sortKey: number;
+    }> = [];
 
-    const promise = this.queryFeed({
-      skip: options.skip,
-      take: options.take,
-      openOnly,
-    })
-      .then((value) => {
-        if (this.cache.size >= FEED_CACHE_MAX_ENTRIES) {
-          const ts = Date.now();
-          for (const [k, entry] of this.cache) {
-            if (entry.expiresAt <= ts) this.cache.delete(k);
-          }
-          if (this.cache.size >= FEED_CACHE_MAX_ENTRIES) {
-            const oldest = this.cache.keys().next().value;
-            if (oldest !== undefined) this.cache.delete(oldest);
-          }
-        }
-        this.cache.set(cacheKey, {
-          expiresAt: Date.now() + FEED_CACHE_TTL_MS,
-          value,
-        });
-        return value;
-      })
-      .finally(() => {
-        this.inflight.delete(cacheKey);
-      });
+    for (const entry of pool.entries) {
+      const isOpen = isOpenAtCairoTime(
+        entry.opens_at,
+        entry.closes_at,
+        cairoTime,
+      );
+      if (openOnly && !isOpen) continue;
+      const sortKey =
+        seed !== null
+          ? gumbelPerturbedScore(
+              entry.rank_score,
+              RESTAURANT_RANK_TEMPERATURE,
+              seed,
+              entry.rest_id,
+            )
+          : entry.rank_score;
+      candidates.push({ entry, isOpen, sortKey });
+    }
 
-    this.inflight.set(cacheKey, promise);
-    return promise;
+    candidates.sort((a, b) => {
+      if (a.isOpen !== b.isOpen) return a.isOpen ? -1 : 1;
+      if (a.entry.has_menu !== b.entry.has_menu)
+        return a.entry.has_menu ? -1 : 1;
+      if (a.sortKey !== b.sortKey) return b.sortKey - a.sortKey;
+      if (a.entry.rank_score !== b.entry.rank_score)
+        return b.entry.rank_score - a.entry.rank_score;
+      if (a.entry.created_at_ms !== b.entry.created_at_ms)
+        return b.entry.created_at_ms - a.entry.created_at_ms;
+      return compareBigIntDesc(a.entry.rest_id_big, b.entry.rest_id_big);
+    });
+
+    const total =
+      pool.truncated && !openOnly ? pool.totalMatches : candidates.length;
+
+    const sliced = candidates.slice(options.skip, options.skip + options.take);
+    return {
+      total,
+      items: sliced.map(({ entry, isOpen }) => ({
+        rest_id: entry.rest_id,
+        rest_title: entry.rest_title,
+        rest_description: entry.rest_description,
+        rest_image_url_mobile: entry.rest_image_url_mobile,
+        rest_address: entry.rest_address,
+        longitude: entry.longitude,
+        latitude: entry.latitude,
+        opens_at: entry.opens_at,
+        closes_at: entry.closes_at,
+        is_open: isOpen,
+        active_offers_count: entry.active_offers_count,
+      })),
+    };
   }
 
-  private async queryFeed(options: {
-    skip: number;
-    take: number;
-    openOnly: boolean;
-  }): Promise<{ items: PublicRestaurantResponse[]; total: number }> {
-    const now = new Date();
-    const cairoTime = cairoClockFormatter.format(now);
-    const openOnly = options.openOnly;
+  private buildScoredSql(openOnly: boolean): string {
     const openExpr = isOpenSql('$2');
-
-    const sql = `
+    return `
       WITH recent_orders_by_customer AS (
         SELECT
           ord.rest_id,
@@ -221,6 +310,7 @@ export class RestaurantsFeedService {
           ON u.user_id = r.user_id
          AND u.role = 'Restaurant'
          AND u.is_active = true
+         AND u.deleted_at IS NULL
          AND u.email_verified_at IS NOT NULL
         LEFT JOIN order_stats os ON os.rest_id = r.rest_id
         LEFT JOIN product_counts pc ON pc.rest_id = r.rest_id
@@ -272,8 +362,11 @@ export class RestaurantsFeedService {
         latitude::text AS latitude,
         opens_at::text AS opens_at,
         closes_at::text AS closes_at,
+        created_at,
         is_open,
+        has_menu,
         active_offers_count,
+        rank_score,
         total_matches
       FROM scored
       ORDER BY
@@ -285,13 +378,54 @@ export class RestaurantsFeedService {
       LIMIT $3
       OFFSET $4
     `;
+  }
 
-    const rows = (await this.dataSource.query(sql, [
+  private async queryScoredPool(): Promise<ScoredRestaurantPool> {
+    const now = new Date();
+    const cairoTime = cairoClockFormatter.format(now);
+    const rows = (await this.dataSource.query(this.buildScoredSql(false), [
       now,
       cairoTime,
-      options.take,
-      options.skip,
+      SCORED_POOL_LIMIT,
+      0,
     ])) as RawRestaurantFeedRow[];
+
+    const totalMatches = rows.length ? Number(rows[0]!.total_matches) : 0;
+    const entries: CachedRestaurantEntry[] = rows.map((row) => ({
+      rest_id: row.rest_id,
+      rest_id_big: BigInt(row.rest_id),
+      rest_title: row.rest_title,
+      rest_description: row.rest_description ?? null,
+      rest_image_url_mobile: row.rest_image_url_mobile ?? null,
+      rest_address: row.rest_address,
+      longitude: Number(row.longitude).toFixed(7),
+      latitude: Number(row.latitude).toFixed(7),
+      opens_at: row.opens_at,
+      closes_at: row.closes_at,
+      created_at_ms: row.created_at ? new Date(row.created_at).getTime() : 0,
+      has_menu: Boolean(row.has_menu ?? true),
+      active_offers_count: Number(row.active_offers_count),
+      rank_score: Number(row.rank_score ?? 0),
+    }));
+
+    return {
+      entries,
+      totalMatches,
+      truncated: totalMatches > entries.length,
+    };
+  }
+
+  private async queryDirectSlice(options: {
+    skip: number;
+    take: number;
+    openOnly: boolean;
+  }): Promise<{ items: PublicRestaurantResponse[]; total: number }> {
+    const now = new Date();
+    const cairoTime = cairoClockFormatter.format(now);
+    const rows = (await this.dataSource.query(
+      this.buildScoredSql(options.openOnly),
+      [now, cairoTime, options.take, options.skip],
+    )) as RawRestaurantFeedRow[];
 
     let total = rows.length ? Number(rows[0]!.total_matches) : 0;
 
@@ -303,14 +437,15 @@ export class RestaurantsFeedService {
           ON u.user_id = r.user_id
          AND u.role = 'Restaurant'
          AND u.is_active = true
+         AND u.deleted_at IS NULL
          AND u.email_verified_at IS NOT NULL
         WHERE r.activation_status = 'Active'
           AND r.is_active = true
-          ${openOnly ? `AND ${isOpenSql('$1')}` : ''}
+          ${options.openOnly ? `AND ${isOpenSql('$1')}` : ''}
       `;
       const [countRow] = (await this.dataSource.query(
         countSql,
-        openOnly ? [cairoTime] : [],
+        options.openOnly ? [cairoTime] : [],
       )) as Array<{ total: number | string }>;
       total = Number(countRow?.total ?? 0);
     }

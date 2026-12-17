@@ -1,5 +1,7 @@
-import { Controller, Get, Header, Param, Query } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { PublicRoute } from '../../common/http/public-route.decorator';
+import { resolveClientFeedKey } from '../../common/ranking/probabilistic-ranker';
 import { paginationMeta, resolvePagination } from '../users/admin.dto';
 import {
   ListCategoriesQuery,
@@ -107,14 +109,18 @@ export class PublicMenuController {
   ) {}
 
   @Get()
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
-  async listRestaurants(@Query() query: ListPublicRestaurantsQuery) {
+  @Header('Cache-Control', 'private, no-cache')
+  async listRestaurants(
+    @Query() query: ListPublicRestaurantsQuery,
+    @Req() req: Request,
+  ) {
     const pagination = resolvePagination(query);
     const { items, total } =
       await this.restaurantsFeed.listPublicRestaurantsFeed({
         skip: pagination.skip,
         take: pagination.take,
         openOnly: query.open_only,
+        clientKey: resolveClientFeedKey(req),
       });
     return {
       success: true,
@@ -125,7 +131,7 @@ export class PublicMenuController {
   }
 
   @Get(':rest_id')
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async getRestaurant(@Param('rest_id') restId: string) {
     const [profile, activeOffersCount] = await Promise.all([
       this.catalog.getPublicRestaurant(restId),
@@ -143,7 +149,7 @@ export class PublicMenuController {
   }
 
   @Get(':rest_id/categories')
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async listCategories(
     @Param('rest_id') restId: string,
     @Query() query: ListCategoriesQuery,
@@ -162,7 +168,7 @@ export class PublicMenuController {
   }
 
   @Get(':rest_id/products')
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async listProducts(
     @Param('rest_id') restId: string,
     @Query() query: ListProductsQuery,
@@ -182,7 +188,7 @@ export class PublicMenuController {
   }
 
   @Get(':rest_id/products/:prod_id')
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async getProduct(
     @Param('rest_id') restId: string,
     @Param('prod_id') prodId: string,
@@ -199,7 +205,7 @@ export class PublicMenuController {
   }
 
   @Get(':rest_id/offers')
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async listOffers(
     @Param('rest_id') restId: string,
     @Query() query: ListOffersQuery,
@@ -218,7 +224,7 @@ export class PublicMenuController {
   }
 
   @Get(':rest_id/offers/:offer_id')
-  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=30')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async getOffer(
     @Param('rest_id') restId: string,
     @Param('offer_id') offerId: string,

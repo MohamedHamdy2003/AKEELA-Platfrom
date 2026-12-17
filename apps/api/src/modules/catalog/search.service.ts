@@ -1,5 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
+import { SwrCache } from '../../common/cache/swr-cache';
+import { Environment } from '../../config/environment';
 import {
   GlobalSearchResponse,
   SearchCategoryResult,
@@ -144,9 +147,32 @@ function buildColumnMatchSql(
   return `(${parts.join(' OR ')})`;
 }
 
+const SEARCH_FRESH_TTL_MS = 25_000;
+const SEARCH_STALE_TTL_MS = 60_000;
+const SEARCH_CACHE_MAX_ENTRIES = 500;
+
 @Injectable()
 export class CatalogSearchService {
-  constructor(private readonly dataSource: DataSource) {}
+  private readonly cache = new SwrCache<GlobalSearchResponse>({
+    freshTtlMs: SEARCH_FRESH_TTL_MS,
+    staleTtlMs: SEARCH_STALE_TTL_MS,
+    maxEntries: SEARCH_CACHE_MAX_ENTRIES,
+  });
+
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional() private readonly config?: ConfigService<Environment, true>,
+  ) {}
+
+  invalidate(): void {
+    this.cache.invalidateAll();
+  }
+
+  private isCacheEnabled(): boolean {
+    const env =
+      this.config?.get('NODE_ENV', { infer: true }) ?? process.env.NODE_ENV;
+    return env !== 'test';
+  }
 
   async search(options: SearchOptions): Promise<GlobalSearchResponse> {
     const type: SearchType = options.type ?? 'all';
@@ -167,6 +193,34 @@ export class CatalogSearchService {
       };
     }
 
+    const cacheKey = `${type}:${limit}:${openOnly ? '1' : '0'}:${options.restId ?? ''}:${terms.normalized}`;
+    const cached = await this.cache.getOrLoad(
+      cacheKey,
+      () =>
+        this.executeSearch({
+          type,
+          limit,
+          openOnly,
+          restId: options.restId,
+          terms,
+        }),
+      { enabled: this.isCacheEnabled() },
+    );
+
+    if (cached.query === terms.raw) {
+      return cached;
+    }
+    return { ...cached, query: terms.raw };
+  }
+
+  private async executeSearch(params: {
+    type: SearchType;
+    limit: number;
+    openOnly: boolean;
+    restId?: string;
+    terms: SearchQueryTerms;
+  }): Promise<GlobalSearchResponse> {
+    const { type, limit, openOnly, restId, terms } = params;
     const now = new Date();
     const cairoTime = cairoClockFormatter.format(now);
     const runAll = type === 'all';
@@ -179,7 +233,7 @@ export class CatalogSearchService {
         terms,
         limit,
         openOnly,
-        restId: options.restId,
+        restId,
         cairoTime,
         now,
       };
@@ -236,7 +290,7 @@ export class CatalogSearchService {
           terms,
           limit,
           openOnly,
-          restId: options.restId,
+          restId,
           cairoTime,
           now,
         });
