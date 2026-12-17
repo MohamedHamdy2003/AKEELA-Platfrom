@@ -408,6 +408,41 @@ export function Picture({
     </span>
   );
 }
+export function visiblePageNumbers(
+  current: number,
+  total: number,
+): Array<number | 'ellipsis'> {
+  const safeTotal = Math.max(1, total);
+  const safeCurrent = Math.min(Math.max(1, current), safeTotal);
+  if (safeTotal <= 5) {
+    return Array.from({ length: safeTotal }, (_, idx) => idx + 1);
+  }
+  const pages = new Set<number>([1, safeTotal]);
+  if (safeCurrent <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+  } else if (safeCurrent >= safeTotal - 2) {
+    pages.add(safeTotal - 3);
+    pages.add(safeTotal - 2);
+    pages.add(safeTotal - 1);
+  } else {
+    pages.add(safeCurrent - 1);
+    pages.add(safeCurrent);
+    pages.add(safeCurrent + 1);
+  }
+  const sorted = [...pages]
+    .filter((p) => p >= 1 && p <= safeTotal)
+    .sort((a, b) => a - b);
+  const out: Array<number | 'ellipsis'> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i]! - sorted[i - 1]! > 1) {
+      out.push('ellipsis');
+    }
+    out.push(sorted[i]!);
+  }
+  return out;
+}
 export function Pager({
   meta,
   onPage,
@@ -416,27 +451,75 @@ export function Pager({
   onPage: (page: number) => void;
 }) {
   if (!meta) return null;
+  const lastPage = Math.max(1, meta.last_page || 1);
+  const currentPage = Math.min(Math.max(1, meta.page || 1), lastPage);
+  const perPage = Math.max(1, meta.per_page || 20);
+  const start = meta.total > 0 ? (currentPage - 1) * perPage + 1 : 0;
+  const end = meta.total > 0 ? Math.min(currentPage * perPage, meta.total) : 0;
+  const pages = visiblePageNumbers(currentPage, lastPage);
   return (
-    <div className="pager">
-      <span>
-        الصفحة {meta.page} من {meta.last_page} · {meta.total} نتيجة
+    <div className="pager" role="region" aria-label="ترقيم الصفحات">
+      <span className="pager-info">
+        {meta.total > 0 ? (
+          <>
+            عرض{' '}
+            <bdi>
+              {start}–{end}
+            </bdi>{' '}
+            من <bdi>{meta.total}</bdi> · الصفحة <bdi>{currentPage}</bdi> من{' '}
+            <bdi>{lastPage}</bdi>
+          </>
+        ) : (
+          <>
+            الصفحة <bdi>{currentPage}</bdi> من <bdi>{lastPage}</bdi> ·{' '}
+            <bdi>0</bdi> نتيجة
+          </>
+        )}
       </span>
-      <div>
+      <div className="pager-controls">
         <button
-          className="icon-button"
+          type="button"
+          className="pager-btn pager-arrow"
           aria-label="الصفحة السابقة"
-          disabled={meta.page <= 1}
-          onClick={() => onPage(meta.page - 1)}
+          title="الصفحة السابقة"
+          disabled={currentPage <= 1}
+          onClick={() => onPage(currentPage - 1)}
         >
-          <ArrowRight size={18} />
+          <ArrowRight size={15} aria-hidden="true" />
         </button>
+        {pages.map((entry, idx) =>
+          entry === 'ellipsis' ? (
+            <span
+              key={`ellipsis-${idx}`}
+              className="pager-ellipsis"
+              aria-hidden="true"
+            >
+              …
+            </span>
+          ) : (
+            <button
+              key={entry}
+              type="button"
+              className={`pager-btn pager-num${entry === currentPage ? ' is-current' : ''}`}
+              aria-label={`صفحة ${entry}`}
+              aria-current={entry === currentPage ? 'page' : undefined}
+              onClick={() => {
+                if (entry !== currentPage) onPage(entry);
+              }}
+            >
+              <bdi>{entry}</bdi>
+            </button>
+          ),
+        )}
         <button
-          className="icon-button"
+          type="button"
+          className="pager-btn pager-arrow"
           aria-label="الصفحة التالية"
-          disabled={meta.page >= meta.last_page}
-          onClick={() => onPage(meta.page + 1)}
+          title="الصفحة التالية"
+          disabled={currentPage >= lastPage}
+          onClick={() => onPage(currentPage + 1)}
         >
-          <ArrowLeft size={18} />
+          <ArrowLeft size={15} aria-hidden="true" />
         </button>
       </div>
     </div>

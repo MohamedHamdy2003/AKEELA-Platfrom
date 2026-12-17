@@ -74,6 +74,7 @@ import {
   Picture,
   TextArea,
   TableSkeleton,
+  visiblePageNumbers,
 } from '../components/ui';
 import './catalog.css';
 
@@ -166,28 +167,6 @@ function AlertBanner({
 }
 
 const ADDON_PRODUCTS_PER_PAGE = 8;
-
-function visiblePageNumbers(
-  current: number,
-  total: number,
-): Array<number | 'ellipsis'> {
-  if (total <= 5) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
-  const pages = new Set<number>([1, total]);
-  for (let p = current - 1; p <= current + 1; p++) {
-    if (p >= 2 && p <= total - 1) pages.add(p);
-  }
-  const sorted = [...pages].sort((a, b) => a - b);
-  const out: Array<number | 'ellipsis'> = [];
-  for (let i = 0; i < sorted.length; i++) {
-    if (i > 0 && sorted[i]! - sorted[i - 1]! > 1) {
-      out.push('ellipsis');
-    }
-    out.push(sorted[i]!);
-  }
-  return out;
-}
 
 export async function allPages<T>(
   path: string,

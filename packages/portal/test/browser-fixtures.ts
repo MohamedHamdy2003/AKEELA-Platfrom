@@ -48,6 +48,7 @@ export async function portalFixture(
   const orders = Array.from({ length: 6 }, (_, index) => ({
     order_id: String(1248 - index),
     rest_id: '7',
+    rest_title: 'مطعم بيت الشواية',
     customer_id: '9',
     company_id: '3',
     driver_id: index === 0 ? null : '11',
@@ -65,7 +66,7 @@ export async function portalFixture(
     delivery_longitude: '32.2720000',
     delivery_latitude: '30.5960000',
     notes: 'الاتصال عند الوصول',
-    created_at: now,
+    created_at: `2026-11-${String(18 - index).padStart(2, '0')}T12:30:00+02:00`,
     updated_at: now,
     items: [
       {
@@ -508,12 +509,28 @@ export async function portalFixture(
       data = counts;
     } else if (path.endsWith('/orders')) {
       const restIdFilter = url.searchParams.get('rest_id');
-      const list = orders.filter(
-        (order) =>
-          (!url.searchParams.get('status') ||
-            order.status === url.searchParams.get('status')) &&
-          (!restIdFilter || order.rest_id === restIdFilter),
-      );
+      const orderIdFilter = url.searchParams.get('order_id');
+      const sortParam = url.searchParams.get('sort') || 'newest';
+      const list = orders
+        .filter(
+          (order) =>
+            (!url.searchParams.get('status') ||
+              order.status === url.searchParams.get('status')) &&
+            (!restIdFilter || order.rest_id === restIdFilter) &&
+            (!orderIdFilter || order.order_id === orderIdFilter),
+        )
+        .sort((a, b) => {
+          if (sortParam === 'oldest') {
+            return a.created_at.localeCompare(b.created_at);
+          }
+          if (sortParam === 'order_id_asc') {
+            return Number(a.order_id) - Number(b.order_id);
+          }
+          if (sortParam === 'order_id_desc') {
+            return Number(b.order_id) - Number(a.order_id);
+          }
+          return b.created_at.localeCompare(a.created_at);
+        });
       data = list;
       total = list.length;
     } else if (/\/orders\/\d+/.test(path)) {
@@ -641,11 +658,25 @@ export async function portalFixture(
           },
         ],
       };
+    } else if (/^\/admin\/restaurants\/\d+\/password$/.test(path)) {
+      const restId = path.split('/')[3]!;
+      data = {
+        rest_id: restId,
+        email: 'grill-owner@example.com',
+        password: 'RestSecret_2026',
+      };
     } else if (path === '/admin/restaurants') {
       const allRows = [
         {
-          owner: user,
+          owner: {
+            ...user,
+            user_id: '5',
+            full_name: 'مالك المطعم',
+            email: 'grill-owner@example.com',
+            role: 'Restaurant',
+          },
           profile: restaurantProfile,
+          has_saved_password: true,
         },
       ];
       const search = (url.searchParams.get('search') || '')
@@ -665,24 +696,56 @@ export async function portalFixture(
       if (method === 'POST')
         data = { ...user, user_id: '2', role: 'Delivery_Company' };
       else {
-        data = [
+        const allUsers = [
           user,
+          {
+            ...user,
+            user_id: '2',
+            full_name: 'شركة التوصيل السريع',
+            email: 'company@example.com',
+            role: 'Delivery_Company',
+            profile: {
+              company_id: '9',
+              company_name: 'التوصيل السريع',
+              company_phone: '+201000000020',
+              company_email: 'dispatch@example.com',
+              company_address: 'الإسماعيلية',
+              is_active: true,
+            },
+          },
           {
             ...user,
             user_id: '4',
             full_name: 'عميل أكيلة',
+            email: 'customer1@example.com',
             role: 'Customer',
             email_verified_at: null,
+            profile: { avatar_url: null },
+          },
+          {
+            ...user,
+            user_id: '6',
+            full_name: 'سارة محمود',
+            email: 'sara@example.com',
+            role: 'Customer',
+            email_verified_at: now,
+            profile: { avatar_url: null },
           },
           {
             ...user,
             user_id: '5',
             full_name: 'مالك المطعم',
+            email: 'grill-owner@example.com',
             role: 'Restaurant',
             profile: restaurantProfile,
           },
         ];
-        total = 3;
+        const roleFilter = url.searchParams.get('role');
+        const filteredUsers = roleFilter
+          ? allUsers.filter((item) => item.role === roleFilter)
+          : allUsers;
+        data = filteredUsers;
+        total = filteredUsers.length;
       }
     } else if (path.startsWith('/admin/users/'))
       data = path.endsWith('/5')
@@ -690,16 +753,29 @@ export async function portalFixture(
             ...user,
             user_id: '5',
             full_name: 'مالك المطعم',
+            email: 'grill-owner@example.com',
             role: 'Restaurant',
             profile: restaurantProfile,
           }
-        : {
-            ...user,
-            user_id: '4',
-            full_name: 'عميل أكيلة',
-            role: 'Customer',
-            email_verified_at: null,
-          };
+        : path.endsWith('/6')
+          ? {
+              ...user,
+              user_id: '6',
+              full_name: 'سارة محمود',
+              email: 'sara@example.com',
+              role: 'Customer',
+              email_verified_at: now,
+              profile: { avatar_url: null },
+            }
+          : {
+              ...user,
+              user_id: '4',
+              full_name: 'عميل أكيلة',
+              email: 'customer1@example.com',
+              role: 'Customer',
+              email_verified_at: null,
+              profile: { avatar_url: null },
+            };
     else if (path.startsWith('/delivery-company/drivers')) {
       if (method !== 'GET') {
         Object.assign(driver, body);

@@ -47,6 +47,8 @@ export class RestaurantProfile {
   @Column({ type: 'varchar', length: 20, default: 'Pending' })
   activation_status!: 'Pending' | 'Active' | 'Suspended';
   @Column({ type: 'boolean', default: true }) is_active!: boolean;
+  @Column({ type: 'text', nullable: true, select: false })
+  portal_password_enc?: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' }) created_at!: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at!: Date;

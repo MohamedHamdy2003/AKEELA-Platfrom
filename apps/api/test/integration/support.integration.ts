@@ -139,20 +139,20 @@ test('Feature 20 — Public support phones API and Admin CRUD with ordering, Wha
     })
     .expect(422);
 
-  // Add first international WhatsApp-enabled support phone
+  // Add first local WhatsApp-enabled support phone without leading +
   const first = await api()
     .post('/api/v1/admin/support/phones')
     .set('Authorization', `Bearer ${adminToken}`)
     .send({
       label: 'خدمة العملاء الرئيسية',
-      phone_number: '+20 100-123-4567',
+      phone_number: '0100-123-4567',
       has_whatsapp: true,
-      working_hours: 'يوميًا 9 ص – 2 ص',
     })
     .expect(201);
-  assert.equal(first.body.data.phone_number, '+201001234567');
+  assert.equal(first.body.data.phone_number, '01001234567');
   assert.equal(first.body.data.display_order, 1);
   assert.equal(first.body.data.has_whatsapp, true);
+  assert.equal(first.body.data.working_hours, null);
   const firstId = first.body.data.phone_id as string;
 
   // Duplicate number rejected with 409
@@ -161,9 +161,24 @@ test('Feature 20 — Public support phones API and Admin CRUD with ordering, Wha
     .set('Authorization', `Bearer ${adminToken}`)
     .send({
       label: 'رقم مكرر',
-      phone_number: '+201001234567',
+      phone_number: '01001234567',
     })
     .expect(409);
+
+  // Edit first phone to international format with + and back to local without +
+  const editedIntl = await api()
+    .patch(`/api/v1/admin/support/phones/${firstId}`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ phone_number: '+20 100-123-4567', has_whatsapp: true })
+    .expect(200);
+  assert.equal(editedIntl.body.data.phone_number, '+201001234567');
+
+  const editedLocal = await api()
+    .patch(`/api/v1/admin/support/phones/${firstId}`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ phone_number: '01001234567' })
+    .expect(200);
+  assert.equal(editedLocal.body.data.phone_number, '01001234567');
 
   // Add second short hotline (active) and third hidden backup line
   const second = await api()

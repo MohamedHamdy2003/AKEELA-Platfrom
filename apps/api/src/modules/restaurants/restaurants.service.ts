@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { ApiError } from '../../common/http/api-error';
+import { decryptRestaurantPassword } from '../../common/crypto/credential-vault';
+import { Environment } from '../../config/environment';
 import { UsersService } from '../users/users.service';
 import { escapeLikePattern, normalizeSearchText } from '../catalog/search-text';
 import { RestaurantProfile } from './entities/restaurant-profile.entity';
@@ -44,6 +47,7 @@ export class RestaurantsService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly users: UsersService,
+    private readonly config: ConfigService<Environment, true>,
   ) {}
 
   registerImageCleanup(hook: ImageCleanupHook): void {
@@ -196,15 +200,29 @@ export class RestaurantsService {
     userId: string,
     input: RestaurantRegistration,
     manager: EntityManager,
+    portalPasswordEnc?: string | null,
   ) {
-    return manager.getRepository(RestaurantProfile).save(
+    const saved = await manager.getRepository(RestaurantProfile).save(
       manager.getRepository(RestaurantProfile).create({
         ...input,
         user_id: userId,
         activation_status: 'Pending',
         is_active: true,
+        portal_password_enc: portalPasswordEnc ?? null,
       }),
     );
+    delete saved.portal_password_enc;
+    return saved;
+  }
+
+  async updatePortalPassword(
+    userId: string,
+    portalPasswordEnc: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager
+      .getRepository(RestaurantProfile)
+      .update({ user_id: userId }, { portal_password_enc: portalPasswordEnc });
   }
 
   async profile(userId: string, manager = this.dataSource.manager) {
@@ -311,6 +329,20 @@ export class RestaurantsService {
       profiles.map((p) => p.user_id),
       manager,
     );
+    const restIds = profiles.map((p) => p.rest_id);
+    const savedPasswordIds = new Set<string>();
+    if (restIds.length) {
+      const flags = await manager
+        .getRepository(RestaurantProfile)
+        .createQueryBuilder('r')
+        .select('r.rest_id', 'rest_id')
+        .where(
+          'r.rest_id IN (:...restIds) AND r.portal_password_enc IS NOT NULL',
+          { restIds },
+        )
+        .getRawMany<{ rest_id: string }>();
+      for (const flag of flags) savedPasswordIds.add(String(flag.rest_id));
+    }
     const items = profiles.map((p) => {
       const owner = owners.get(p.user_id) ?? null;
       return {
@@ -325,9 +357,40 @@ export class RestaurantsService {
             }
           : null,
         profile: p,
+        has_saved_password: savedPasswordIds.has(String(p.rest_id)),
       };
     });
     return { items, total };
+  }
+
+  async getPortalPassword(restId: string): Promise<{
+    rest_id: string;
+    email: string | null;
+    password: string | null;
+  }> {
+    if (!/^\d+$/.test(restId)) {
+      throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found.');
+    }
+    const profile = await this.dataSource
+      .getRepository(RestaurantProfile)
+      .createQueryBuilder('r')
+      .addSelect('r.portal_password_enc')
+      .where('r.rest_id = :restId', { restId })
+      .getOne();
+    if (!profile) {
+      throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found.');
+    }
+    const owner = await this.users.byId(profile.user_id);
+    const password = decryptRestaurantPassword(
+      profile.portal_password_enc,
+      profile.user_id,
+      this.config.get('JWT_SECRET', { infer: true }),
+    );
+    return {
+      rest_id: String(profile.rest_id),
+      email: owner?.email ?? null,
+      password,
+    };
   }
 
   async setActivation(

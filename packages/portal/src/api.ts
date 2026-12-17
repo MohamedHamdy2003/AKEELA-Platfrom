@@ -221,6 +221,7 @@ export class ApiClient {
       method?: string;
       body?: unknown;
       public?: boolean;
+      noCache?: boolean;
       signal?: AbortSignal;
     } = {},
     retry = true,
@@ -293,8 +294,15 @@ export class ApiClient {
       );
     }
     const method = (options.method ?? 'GET').toUpperCase();
+    const cacheControl =
+      response.headers?.get?.('cache-control')?.toLowerCase() ?? '';
     if (method === 'GET') {
-      if (!options.public && requestGeneration === this.generation) {
+      if (
+        !options.public &&
+        !options.noCache &&
+        !cacheControl.includes('no-store') &&
+        requestGeneration === this.generation
+      ) {
         this.writeCached(path, data);
       }
     } else if (!options.public) {

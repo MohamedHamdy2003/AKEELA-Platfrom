@@ -315,24 +315,30 @@ test('offers use Cairo dates and decimal strings; orders filter only supported s
     .getByRole('navigation')
     .getByRole('button', { name: 'الطلبات', exact: true })
     .click();
-  const [rstStatusBox, rstDayBox, rstResetBox, rstFilterPadBottom] =
-    await Promise.all([
-      page.getByRole('combobox', { name: 'الحالة', exact: true }).boundingBox(),
-      page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
-      page
-        .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
-        .boundingBox(),
-      page
-        .locator('.filter-bar')
-        .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom)),
-    ]);
-  expect(rstFilterPadBottom).toBeGreaterThanOrEqual(14);
-  expect(rstStatusBox && rstDayBox && rstResetBox).toBeTruthy();
-  expect(Math.abs(rstStatusBox!.y - rstDayBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(rstResetBox!.y - rstDayBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(rstResetBox!.height - rstDayBox!.height)).toBeLessThanOrEqual(
-    1,
-  );
+  await expect
+    .poll(async () => {
+      const [rstStatusBox, rstDayBox, rstResetBox, rstFilterPadBottom] =
+        await Promise.all([
+          page
+            .getByRole('combobox', { name: 'الحالة', exact: true })
+            .boundingBox(),
+          page.getByLabel('من تاريخ — اليوم', { exact: true }).boundingBox(),
+          page
+            .getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true })
+            .boundingBox(),
+          page
+            .locator('.filter-bar')
+            .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom)),
+        ]);
+      if (!rstStatusBox || !rstDayBox || !rstResetBox) return false;
+      return (
+        rstFilterPadBottom >= 14 &&
+        Math.abs(rstStatusBox.y - rstDayBox.y) <= 1 &&
+        Math.abs(rstResetBox.y - rstDayBox.y) <= 1 &&
+        Math.abs(rstResetBox.height - rstDayBox.height) <= 1
+      );
+    })
+    .toBe(true);
   await page.getByRole('combobox', { name: 'الحالة', exact: true }).click();
   await page.locator('[role="option"][data-value="Accepted"]').click();
   await expect(page.getByRole('row')).toHaveCount(2);
@@ -1242,5 +1248,80 @@ test('addon product picker uses pagination, branded category checkboxes, and ful
     ((createAddonWrite!.body as { product_ids?: string[] }).product_ids ?? [])
       .length,
   ).toBe(5);
+  expect(errors).toEqual([]);
+});
+
+test('restaurant pagination renders arrows, numbered page buttons, ellipsis, and direct page navigation', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await setup(page);
+  await page.route('**/api/v1/restaurant/products?*', async (route) => {
+    const url = new URL(route.request().url());
+    const p = Number(url.searchParams.get('page') || '1');
+    const perPage = Number(url.searchParams.get('per_page') || '20');
+    const total = 140;
+    const lastPage = Math.ceil(total / perPage);
+    await route.fulfill({
+      json: {
+        success: true,
+        message: 'Records returned.',
+        data: [
+          {
+            prod_id: String(100 + p),
+            cat_id: '10',
+            rest_id: '10',
+            prod_name: `طبق الصفحة ${p}`,
+            prod_description: 'وصف الطبق',
+            prod_image_url: null,
+            price: '120.00',
+            is_active: true,
+            created_at: '2026-11-18T12:30:00+02:00',
+            updated_at: '2026-11-18T12:30:00+02:00',
+          },
+        ],
+        meta: { page: p, per_page: perPage, total, last_page: lastPage },
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 1536, height: 960 });
+  await page.goto('/');
+  await login(page);
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'المنتجات', exact: true })
+    .click();
+
+  const pager = page.getByRole('region', { name: 'ترقيم الصفحات' });
+  await expect(pager).toBeVisible();
+  await expect(pager).toContainText('1–20');
+  await expect(pager).toContainText('140');
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 1', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 7', exact: true }),
+  ).toBeVisible();
+
+  await pager.getByRole('button', { name: 'صفحة 4', exact: true }).click();
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 4', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('طبق الصفحة 4')).toBeVisible();
+
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-restaurant-smart-pager-1536.png'),
+    animations: 'disabled',
+  });
+
+  await pager
+    .getByRole('button', { name: 'الصفحة السابقة', exact: true })
+    .click();
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 3', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('طبق الصفحة 3')).toBeVisible();
   expect(errors).toEqual([]);
 });

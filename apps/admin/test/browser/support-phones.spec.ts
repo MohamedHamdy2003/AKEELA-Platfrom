@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   portalFixture,
   login,
@@ -125,7 +127,7 @@ async function mountSupportPhonesApi(page: Page) {
 }
 
 for (const width of [1536, 390]) {
-  test(`admin adds, edits, toggles, and deletes customer support phones at ${width}px`, async ({
+  test(`admin adds, edits, and deletes customer support phones without + requirement at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 1024 });
@@ -146,22 +148,29 @@ for (const width of [1536, 390]) {
     await expect(
       page.getByRole('heading', { name: 'أرقام خدمة العملاء', exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByText('تظهر الأرقام المضافة بشكل فوري في التطبيق للعملاء.'),
+    ).toBeVisible();
     await expect(page.getByText('لم تُضَف أرقام خدمة عملاء بعد')).toBeVisible();
 
-    // Add WhatsApp support phone
+    // Removed active/hidden filter bar & active stat card must not exist
+    await expect(page.getByText('المفعّلة في التطبيق')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /المخفية/ })).toHaveCount(0);
+
+    // Add WhatsApp support phone WITHOUT leading '+'
     await page
       .getByRole('button', { name: 'إضافة أول رقم', exact: true })
       .click();
     const modal = page.getByRole('dialog', {
       name: 'إضافة رقم خدمة عملاء جديد',
     });
+    await expect(modal.getByLabel(/ساعات العمل/)).toHaveCount(0);
+    await expect(modal.getByLabel(/إظهار الرقم للعملاء/)).toHaveCount(0);
+
     await modal
       .getByLabel('اسم الرقم / القسم', { exact: true })
       .fill('خدمة العملاء الرئيسية');
-    await modal.getByLabel('رقم الهاتف', { exact: true }).fill('+201001234567');
-    await modal
-      .getByLabel('ساعات العمل (اختياري)', { exact: true })
-      .fill('يوميًا 9 ص – 2 ص');
+    await modal.getByLabel('رقم الهاتف', { exact: true }).fill('01001234567');
     await modal.getByLabel(/يدعم التواصل عبر واتساب/).check();
     await modal
       .getByRole('button', { name: 'إضافة الرقم', exact: true })
@@ -170,14 +179,26 @@ for (const width of [1536, 390]) {
     await expect(
       page.getByRole('heading', { name: 'خدمة العملاء الرئيسية', level: 3 }),
     ).toBeVisible();
-    await expect(page.getByText('+201001234567')).toBeVisible();
+    await expect(page.getByText('01001234567')).toBeVisible();
     await expect(page.getByText('يدعم واتساب')).toBeVisible();
 
-    // Toggle hide
-    await page.getByRole('button', { name: 'إخفاء', exact: true }).click();
-    await expect(page.getByText('مخفي', { exact: true })).toBeVisible();
+    // Removed card metadata/controls must not appear
+    await expect(page.getByText(/آخر تحديث/)).toHaveCount(0);
+    await expect(page.getByText('مفعّل', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('مخفي', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'إخفاء', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'تفعيل', exact: true }),
+    ).toHaveCount(0);
 
-    // Edit label
+    await page.screenshot({
+      path: join(tmpdir(), `akeela-support-phones-${width}.png`),
+      animations: 'disabled',
+    });
+
+    // Edit label and phone number WITHOUT '+'
     await page.getByRole('button', { name: 'تعديل', exact: true }).click();
     const editModal = page.getByRole('dialog', {
       name: 'تعديل رقم خدمة العملاء',
@@ -186,11 +207,15 @@ for (const width of [1536, 390]) {
       .getByLabel('اسم الرقم / القسم', { exact: true })
       .fill('دعم الطلبات');
     await editModal
+      .getByLabel('رقم الهاتف', { exact: true })
+      .fill('01122334455');
+    await editModal
       .getByRole('button', { name: 'حفظ التعديلات', exact: true })
       .click();
     await expect(
       page.getByRole('heading', { name: 'دعم الطلبات', level: 3 }),
     ).toBeVisible();
+    await expect(page.getByText('01122334455')).toBeVisible();
 
     // Delete
     await page

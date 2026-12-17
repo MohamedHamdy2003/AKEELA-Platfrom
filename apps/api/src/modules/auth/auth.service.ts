@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { Environment } from '../../config/environment';
 import { ApiError } from '../../common/http/api-error';
+import { encryptRestaurantPassword } from '../../common/crypto/credential-vault';
 import { AuthActor } from '../../common/http/current-actor.decorator';
 import { UsersService } from '../users/users.service';
 import { Account } from '../users/account.types';
@@ -153,9 +154,19 @@ export class AuthService {
         },
         manager,
       );
-      if (restaurant)
-        await this.restaurants.create(account.user_id, restaurant, manager);
-      else await this.customers.create(account.user_id, manager);
+      if (restaurant) {
+        const encryptedPassword = encryptRestaurantPassword(
+          input.password,
+          account.user_id,
+          this.config.get('JWT_SECRET', { infer: true }),
+        );
+        await this.restaurants.create(
+          account.user_id,
+          restaurant,
+          manager,
+          encryptedPassword,
+        );
+      } else await this.customers.create(account.user_id, manager);
       const code = await this.issueCode(account, 'Email_Verification', manager);
       return { account, code };
     });
@@ -675,6 +686,17 @@ export class AuthService {
         },
         manager,
       );
+      if (account.role === 'Restaurant') {
+        await this.restaurants.updatePortalPassword(
+          account.user_id,
+          encryptRestaurantPassword(
+            input.new_password,
+            account.user_id,
+            this.config.get('JWT_SECRET', { infer: true }),
+          ),
+          manager,
+        );
+      }
       await this.revokeAll(account.user_id, manager);
       return true;
     });
@@ -718,6 +740,17 @@ export class AuthService {
         { password_hash: hash },
         manager,
       );
+      if (account.role === 'Restaurant') {
+        await this.restaurants.updatePortalPassword(
+          account.user_id,
+          encryptRestaurantPassword(
+            input.new_password,
+            account.user_id,
+            this.config.get('JWT_SECRET', { infer: true }),
+          ),
+          manager,
+        );
+      }
       await this.revokeAll(account.user_id, manager);
       await manager.getRepository(AuthChallenge).update(
         {

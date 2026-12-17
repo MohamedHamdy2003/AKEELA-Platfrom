@@ -116,6 +116,7 @@ Customer and restaurant registration return unverified accounts without tokens. 
 | PATCH | `/admin/users/{user_id}/activity` | Enable or disable login for an account. | Body: `{"is_active":false}` | `200` · User |
 | GET | `/admin/restaurants` | List restaurant owners and profiles; filter by activation status for review. | Query: `page=1&per_page=20&activation_status=Pending` | `200` · List<RestaurantReview> |
 | PATCH | `/admin/restaurants/{rest_id}/activation` | Activate, suspend, or reactivate a restaurant. | Body: `{"activation_status":"Active"}` | `200` · RestaurantProfile (also includes `user_id` and `profile_role`) |
+| GET | `/admin/restaurants/{rest_id}/password` | Reveal the decrypted portal password for a restaurant account (Admin only). | No body | `200` · RestaurantPortalCredentials |
 
 Create-user accepts a Delivery_Company account with one nested profile object, as shown above. Creating an Admin through this API returns `409 CONFLICT`; the only Admin is created through the CLI.
 
@@ -1219,7 +1220,18 @@ Order names, prices, address, fee, and item/addon totals are saved checkout valu
     "activation_status": "Pending",
     "user_id": "10",
     "profile_role": "Restaurant"
-  }
+  },
+  "has_saved_password": true
+}
+```
+
+### RestaurantPortalCredentials
+
+```json
+{
+  "rest_id": "10",
+  "email": "owner@example.com",
+  "password": "ExamplePassword!2026"
 }
 ```
 

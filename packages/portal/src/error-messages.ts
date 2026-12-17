@@ -238,7 +238,7 @@ export function translateFieldReason(field: string, reason: string): string {
     return 'أدخل بريدًا إلكترونيًا صحيحًا.';
   }
   if (clean === 'phone_number') {
-    return 'أدخل رقم هاتف دوليًا يبدأ بـ + (8–15 رقمًا) أو خطًا ساخنًا من 4 إلى 6 أرقام.';
+    return 'أدخل رقم هاتف صحيحًا من 4 إلى 15 رقمًا (مع أو بدون علامة +).';
   }
   if (clean.includes('phone')) {
     return 'أدخل رقم هاتف يبدأ بـ + ورمز الدولة (8–15 رقمًا).';
@@ -292,7 +292,7 @@ export function translateFieldReason(field: string, reason: string): string {
     return 'أدخل نص البند بوضوح (10 أحرف على الأقل).';
   }
   if (clean === 'has_whatsapp' || lower.includes('whatsapp requires')) {
-    return 'تفعيل واتساب يتطلب رقمًا دوليًا يبدأ بـ + ورمز الدولة (مثل +2010...).';
+    return 'تفعيل واتساب يتطلب رقم هاتف كاملًا (من 8 إلى 15 رقمًا).';
   }
   if (clean === 'label') {
     return 'أدخل اسمًا واضحًا للرقم (من حرفين إلى 100 حرف).';

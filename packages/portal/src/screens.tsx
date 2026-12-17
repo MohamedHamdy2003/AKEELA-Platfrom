@@ -15,7 +15,9 @@ import {
   CheckCircle,
   Clock,
   RefreshCw,
+  Search,
   Truck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { ApiClient, ApiError, query } from './api';
@@ -27,6 +29,7 @@ import {
   statuses,
   type Driver,
   type Order,
+  type OrderSortOption,
   type OrderStatus,
   type OrderStatusCounts,
   type OrderSummary,
@@ -55,6 +58,33 @@ const DELIVERY_STATUSES: OrderStatus[] = [
   'Delivered',
   'Failed',
 ];
+
+const ORDER_SORT_OPTIONS: CustomSelectOption[] = [
+  { value: 'newest', label: 'التاريخ: الأحدث أولاً', dotColor: '#008657' },
+  { value: 'oldest', label: 'التاريخ: الأقدم أولاً', dotColor: '#0ea5e9' },
+  {
+    value: 'order_id_desc',
+    label: 'رقم الطلب: الأكبر أولاً',
+    dotColor: '#6366f1',
+  },
+  {
+    value: 'order_id_asc',
+    label: 'رقم الطلب: الأصغر أولاً',
+    dotColor: '#f59e0b',
+  },
+];
+
+function normalizeOrderIdSearch(raw: string): string {
+  const eastern = '٠١٢٣٤٥٦٧٨٩';
+  const persian = '۰۱۲۳۴۵۶۷۸۹';
+  const digits = raw
+    .replace(/[٠-٩]/g, (d) => String(eastern.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String(persian.indexOf(d)))
+    .replace(/[^0-9]/g, '')
+    .replace(/^0+/, '')
+    .slice(0, 19);
+  return digits;
+}
 export function OrdersBoard({
   api,
   prefix,
@@ -88,9 +118,21 @@ export function OrdersBoard({
       date_from: '',
       date_to: '',
     }),
+    [orderSearchInput, setOrderSearchInput] = useState(''),
+    [debouncedOrderId, setDebouncedOrderId] = useState(''),
+    [sort, setSort] = useState<OrderSortOption>('newest'),
     [id, setId] = useState<string | null>(null),
     [tick, setTick] = useState(0),
     [resetSpin, setResetSpin] = useState(0);
+  useEffect(() => {
+    const normalized = normalizeOrderIdSearch(orderSearchInput);
+    if (normalized === debouncedOrderId) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedOrderId(normalized);
+      setPage(1);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [orderSearchInput, debouncedOrderId]);
   useEffect(() => {
     if (initialStatus !== undefined && initialStatus !== '') {
       setFilters((current) => ({ ...current, status: initialStatus }));
@@ -105,6 +147,8 @@ export function OrdersBoard({
     status: filters.status,
     date_from: hasInvalidDateOrder ? '' : filters.date_from,
     date_to: hasInvalidDateOrder ? '' : filters.date_to,
+    ...(!delivery && debouncedOrderId ? { order_id: debouncedOrderId } : {}),
+    ...(!delivery && sort !== 'newest' ? { sort } : {}),
   };
   const list = useResource<OrderSummary[]>(
     api,
@@ -347,76 +391,160 @@ export function OrdersBoard({
           }
         />
         <Metrics items={metricItems} />
-        <div className="filters orders-filter-bar">
-          <CustomSelect
-            label="حالة الطلب"
-            size="sm"
-            value={filters.status}
-            options={[
-              { value: '', label: 'جميع الحالات' },
-              ...availableStatuses.map((value): CustomSelectOption => ({
-                value,
-                label: delivery ? deliveryStatuses[value] : statuses[value],
-                dotColor: ORDER_STATUS_DOTS[value],
-              })),
-            ]}
-            onChange={(next) => {
-              setFilters((current) => ({ ...current, status: next }));
-              setPage(1);
-            }}
-          />
-          {dateFields ? (
-            <div key={resetSpin} style={{ display: 'contents' }}>
-              {dateFields(
-                { date_from: filters.date_from, date_to: filters.date_to },
-                (dates) => {
-                  setFilters((current) => ({ ...current, ...dates }));
+        <div
+          className={`filters orders-filter-bar${delivery ? '' : ' orders-filter-admin'}`}
+        >
+          {!delivery && (
+            <div className="orders-filter-row orders-filter-row-top">
+              <Field label="بحث برقم الطلب">
+                <div className="orders-search-wrap">
+                  <Search
+                    size={15}
+                    className="orders-search-ico"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    inputMode="numeric"
+                    className="orders-search-input"
+                    value={orderSearchInput}
+                    placeholder="ابحث برقم الطلب (مثل 1248)..."
+                    aria-label="بحث برقم الطلب"
+                    onChange={(event) => {
+                      const sanitized = event.target.value.replace(
+                        /[^0-9٠-٩۰-۹#\s]/g,
+                        '',
+                      );
+                      setOrderSearchInput(sanitized);
+                    }}
+                  />
+                  {orderSearchInput && (
+                    <button
+                      type="button"
+                      className="orders-search-clear"
+                      aria-label="مسح بحث رقم الطلب"
+                      onClick={() => {
+                        setOrderSearchInput('');
+                        setDebouncedOrderId('');
+                        setPage(1);
+                      }}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </Field>
+              <CustomSelect
+                label="ترتيب حسب"
+                size="sm"
+                value={sort}
+                options={ORDER_SORT_OPTIONS}
+                onChange={(next) => {
+                  setSort(next as OrderSortOption);
                   setPage(1);
-                },
-              )}
+                }}
+              />
+              <CustomSelect
+                label="حالة الطلب"
+                size="sm"
+                value={filters.status}
+                options={[
+                  { value: '', label: 'جميع الحالات' },
+                  ...availableStatuses.map((value): CustomSelectOption => ({
+                    value,
+                    label: statuses[value],
+                    dotColor: ORDER_STATUS_DOTS[value],
+                  })),
+                ]}
+                onChange={(next) => {
+                  setFilters((current) => ({ ...current, status: next }));
+                  setPage(1);
+                }}
+              />
             </div>
-          ) : (
-            <>
-              <Field label="من تاريخ">
-                <input
-                  type="date"
-                  value={filters.date_from}
-                  onChange={(event) => {
-                    setFilters({ ...filters, date_from: event.target.value });
-                    setPage(1);
-                  }}
-                />
-              </Field>
-              <Field label="إلى تاريخ">
-                <input
-                  type="date"
-                  min={filters.date_from}
-                  value={filters.date_to}
-                  onChange={(event) => {
-                    setFilters({ ...filters, date_to: event.target.value });
-                    setPage(1);
-                  }}
-                />
-              </Field>
-            </>
           )}
-          <button
-            type="button"
-            className="filters-reset-icon"
-            aria-label="إعادة ضبط الفلاتر"
-            title="إعادة ضبط الفلاتر"
-            onClick={() => {
-              setResetSpin((n) => n + 1);
-              setFilters({ status: '', date_from: '', date_to: '' });
-              setPage(1);
-            }}
-          >
-            <RefreshCw
-              size={16}
-              aria-hidden="true"
-              style={{ transform: `rotate(${resetSpin * 180}deg)` }}
+          {delivery && (
+            <CustomSelect
+              label="حالة الطلب"
+              size="sm"
+              value={filters.status}
+              options={[
+                { value: '', label: 'جميع الحالات' },
+                ...availableStatuses.map((value): CustomSelectOption => ({
+                  value,
+                  label: deliveryStatuses[value],
+                  dotColor: ORDER_STATUS_DOTS[value],
+                })),
+              ]}
+              onChange={(next) => {
+                setFilters((current) => ({ ...current, status: next }));
+                setPage(1);
+              }}
             />
-          </button>
+          )}
+          <div
+            className={
+              delivery
+                ? 'orders-filter-inline'
+                : 'orders-filter-row orders-filter-row-bottom'
+            }
+          >
+            {dateFields ? (
+              <div key={resetSpin} style={{ display: 'contents' }}>
+                {dateFields(
+                  { date_from: filters.date_from, date_to: filters.date_to },
+                  (dates) => {
+                    setFilters((current) => ({ ...current, ...dates }));
+                    setPage(1);
+                  },
+                )}
+              </div>
+            ) : (
+              <>
+                <Field label="من تاريخ">
+                  <input
+                    type="date"
+                    value={filters.date_from}
+                    onChange={(event) => {
+                      setFilters({ ...filters, date_from: event.target.value });
+                      setPage(1);
+                    }}
+                  />
+                </Field>
+                <Field label="إلى تاريخ">
+                  <input
+                    type="date"
+                    min={filters.date_from}
+                    value={filters.date_to}
+                    onChange={(event) => {
+                      setFilters({ ...filters, date_to: event.target.value });
+                      setPage(1);
+                    }}
+                  />
+                </Field>
+              </>
+            )}
+            <button
+              type="button"
+              className="filters-reset-icon"
+              aria-label="إعادة ضبط الفلاتر"
+              title="إعادة ضبط الفلاتر"
+              onClick={() => {
+                setResetSpin((n) => n + 1);
+                setFilters({ status: '', date_from: '', date_to: '' });
+                setOrderSearchInput('');
+                setDebouncedOrderId('');
+                setSort('newest');
+                setPage(1);
+              }}
+            >
+              <RefreshCw
+                size={16}
+                aria-hidden="true"
+                style={{ transform: `rotate(${resetSpin * 180}deg)` }}
+              />
+            </button>
+          </div>
         </div>
         <ResourceState
           resource={list}
@@ -469,7 +597,13 @@ export function OrdersBoard({
                           </td>
                         ) : (
                           <td>
-                            مطعم <bdi>#{order.rest_id}</bdi>
+                            {order.rest_title ? (
+                              <strong>{order.rest_title}</strong>
+                            ) : (
+                              <>
+                                مطعم <bdi>#{order.rest_id}</bdi>
+                              </>
+                            )}
                           </td>
                         )}
                         <td>

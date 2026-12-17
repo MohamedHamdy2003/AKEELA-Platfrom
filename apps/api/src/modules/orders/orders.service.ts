@@ -41,10 +41,11 @@ export class OrdersService {
     });
     void this.notifications.notifyOrderEvent(event, order, previousStatus);
   }
-  private summary(order: Order) {
+  private summary(order: Order, restTitle?: string | null) {
     return {
       order_id: order.order_id,
       rest_id: order.rest_id,
+      ...(restTitle !== undefined ? { rest_title: restTitle } : {}),
       status: order.status,
       company_id: order.company_id,
       driver_id: order.driver_id,
@@ -301,6 +302,10 @@ export class OrdersService {
     const qb = this.scopedQuery(scope, this.db.manager);
     if (actor.role === 'Admin' && query.rest_id)
       qb.andWhere('o.rest_id = :filterRestId', { filterRestId: query.rest_id });
+    if (query.order_id)
+      qb.andWhere('o.order_id = :filterOrderId', {
+        filterOrderId: query.order_id,
+      });
     if (query.status)
       qb.andWhere('o.status = :status', { status: query.status });
     if (query.date_from)
@@ -313,14 +318,30 @@ export class OrdersService {
         "o.created_at < ((CAST(:date_to AS date) + 1)::timestamp AT TIME ZONE 'Africa/Cairo')",
         { date_to: query.date_to },
       );
+    switch (query.sort) {
+      case 'oldest':
+        qb.orderBy('o.created_at', 'ASC').addOrderBy('o.order_id', 'ASC');
+        break;
+      case 'order_id_desc':
+        qb.orderBy('o.order_id', 'DESC');
+        break;
+      case 'order_id_asc':
+        qb.orderBy('o.order_id', 'ASC');
+        break;
+      default:
+        qb.orderBy('o.created_at', 'DESC').addOrderBy('o.order_id', 'DESC');
+        break;
+    }
     const [rows, total] = await qb
-      .orderBy('o.created_at', 'DESC')
-      .addOrderBy('o.order_id', 'DESC')
       .skip(page.skip)
       .take(page.take)
       .getManyAndCount();
+    const titles =
+      rows.length > 0
+        ? await this.restaurants.titlesByIds(rows.map((o) => o.rest_id))
+        : new Map<string, string>();
     return {
-      items: rows.map((o) => this.summary(o)),
+      items: rows.map((o) => this.summary(o, titles.get(o.rest_id) ?? null)),
       meta: paginationMeta(total, page.page, page.per_page),
     };
   }

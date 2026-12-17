@@ -169,12 +169,240 @@ test('large restaurant images stay contained and account details include the rol
     .getByRole('navigation')
     .getByRole('button', { name: 'المستخدمون', exact: true })
     .click();
-  await page.getByRole('button', { name: 'عرض الحساب' }).last().click();
+  await expect(page.getByText('مالك المطعم', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'عرض الحساب' }).first().click();
   const profile = page.getByRole('region', { name: 'بيانات الملف' });
-  await expect(profile).toContainText('معرّف المطعم');
-  await expect(profile).toContainText('بانتظار التفعيل');
-  await expect(profile).toContainText('10:00:00');
-  await expect(profile.getByRole('img', { name: 'صورة المطعم' })).toBeVisible();
+  await expect(profile).toBeVisible();
+});
+
+test('restaurants table displays email and masked password with eye reveal and copy controls', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await portalFixture(page, 'Admin');
+  await page.addInitScript(() => {
+    const writes: string[] = [];
+    (window as unknown as { __copied: string[] }).__copied = writes;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          writes.push(text);
+        },
+      },
+    });
+  });
+
+  for (const width of [1536, 390]) {
+    await page.setViewportSize({ width, height: 960 });
+    if (width === 1536) {
+      await login(page);
+    } else {
+      await page.getByRole('button', { name: 'فتح القائمة' }).click();
+    }
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: 'المطاعم', exact: true })
+      .click();
+
+    await expect(
+      page.getByRole('columnheader', { name: 'البريد الإلكتروني' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('columnheader', { name: 'كلمة المرور' }),
+    ).toBeVisible();
+
+    const row = page.locator('tbody tr').first();
+    await expect(row).toContainText('grill-owner@example.com');
+    await expect(row).toContainText('••••••••');
+    await expect(row).not.toContainText('RestSecret_2026');
+
+    const revealBtn = row.getByRole('button', {
+      name: 'إظهار كلمة مرور مطعم بيت الشواية',
+    });
+    await revealBtn.click();
+    await expect(row).toContainText('RestSecret_2026');
+
+    await page.screenshot({
+      path: join(tmpdir(), `akeela-admin-restaurants-creds-${width}.png`),
+      animations: 'disabled',
+    });
+
+    const copyPassBtn = row.getByRole('button', {
+      name: 'نسخ كلمة مرور مطعم بيت الشواية',
+    });
+    await copyPassBtn.click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { __copied: string[] }).__copied,
+        ),
+      )
+      .toContain('RestSecret_2026');
+
+    const hideBtn = row.getByRole('button', {
+      name: 'إخفاء كلمة مرور مطعم بيت الشواية',
+    });
+    await hideBtn.click();
+    await expect(row).toContainText('••••••••');
+    await expect(row).not.toContainText('RestSecret_2026');
+
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('admin orders page shows restaurant name, searches by order ID, and sorts by date or order ID', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await portalFixture(page, 'Admin');
+  await page.setViewportSize({ width: 1536, height: 960 });
+  await login(page);
+
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'الطلبات', exact: true })
+    .click();
+
+  // Restaurant column displays restaurant name instead of "مطعم #7"
+  const firstRow = page.locator('tbody tr').first();
+  await expect(firstRow).toContainText('#1248');
+  await expect(firstRow).toContainText('مطعم بيت الشواية');
+  await expect(firstRow).not.toContainText('مطعم #7');
+
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-admin-orders-toolbar-1536.png'),
+    animations: 'disabled',
+  });
+
+  // Sort by oldest date
+  await page.getByLabel('ترتيب حسب', { exact: true }).click();
+  await Promise.all([
+    page.waitForRequest(
+      (req) => new URL(req.url()).searchParams.get('sort') === 'oldest',
+    ),
+    page.locator('[role="option"][data-value="oldest"]').click(),
+  ]);
+  await expect(page.locator('tbody tr').first()).toContainText('#1243');
+
+  // Sort by order ID descending
+  await page.getByLabel('ترتيب حسب', { exact: true }).click();
+  await Promise.all([
+    page.waitForRequest(
+      (req) => new URL(req.url()).searchParams.get('sort') === 'order_id_desc',
+    ),
+    page.locator('[role="option"][data-value="order_id_desc"]').click(),
+  ]);
+  await expect(page.locator('tbody tr').first()).toContainText('#1248');
+
+  // Search by order ID (including '#' prefix)
+  const searchInput = page.getByLabel('بحث برقم الطلب', { exact: true });
+  await Promise.all([
+    page.waitForRequest(
+      (req) => new URL(req.url()).searchParams.get('order_id') === '1246',
+    ),
+    searchInput.fill('#1246'),
+  ]);
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr').first()).toContainText('#1246');
+
+  // Clear search restores full list
+  await page.getByRole('button', { name: 'مسح بحث رقم الطلب' }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(6);
+
+  // Mobile layout check
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-admin-orders-toolbar-390.png'),
+    animations: 'disabled',
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('admin pagination renders arrows, numbered page buttons, ellipsis, and direct page navigation', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await portalFixture(page, 'Admin');
+  await page.route('**/api/v1/admin/orders?*', async (route) => {
+    const url = new URL(route.request().url());
+    const p = Number(url.searchParams.get('page') || '1');
+    const perPage = Number(url.searchParams.get('per_page') || '10');
+    const total = 85;
+    const lastPage = Math.ceil(total / perPage);
+    await route.fulfill({
+      json: {
+        success: true,
+        message: 'Records returned.',
+        data: [
+          {
+            order_id: String(2000 - p),
+            rest_id: '7',
+            rest_title: 'مطعم بيت الشواية',
+            company_id: '3',
+            driver_id: '11',
+            status: 'Delivered',
+            total_price: '240.00',
+            created_at: '2026-11-18T12:30:00+02:00',
+            updated_at: '2026-11-18T12:30:00+02:00',
+          },
+        ],
+        meta: { page: p, per_page: perPage, total, last_page: lastPage },
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 1536, height: 960 });
+  await login(page);
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'الطلبات', exact: true })
+    .click();
+
+  const pager = page.getByRole('region', { name: 'ترقيم الصفحات' });
+  await expect(pager).toBeVisible();
+  await expect(pager).toContainText('1–10');
+  await expect(pager).toContainText('85');
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 1', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 9', exact: true }),
+  ).toBeVisible();
+  await expect(pager.locator('.pager-ellipsis')).toHaveCount(1);
+
+  await pager.getByRole('button', { name: 'صفحة 4', exact: true }).click();
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 4', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(pager).toContainText('31–40');
+  await expect(pager.locator('.pager-ellipsis')).toHaveCount(2);
+
+  await page.screenshot({
+    path: join(tmpdir(), 'akeela-admin-smart-pager-1536.png'),
+    animations: 'disabled',
+  });
+
+  await pager
+    .getByRole('button', { name: 'الصفحة التالية', exact: true })
+    .click();
+  await expect(
+    pager.getByRole('button', { name: 'صفحة 5', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  expect(errors).toEqual([]);
 });
 test('admin executive analytics dashboard supports time ranges, chart toggles, leaderboards and mobile layout', async ({
   page,
