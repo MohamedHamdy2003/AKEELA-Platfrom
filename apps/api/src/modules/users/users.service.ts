@@ -25,6 +25,11 @@ export type SessionRevoker = (
   manager: EntityManager,
 ) => Promise<void>;
 export type UserRevokedHook = (userId: string) => void;
+export type UserActivityChangedHook = (
+  userId: string,
+  role: Role,
+  isActive: boolean,
+) => void;
 
 @Injectable()
 export class UsersService {
@@ -32,6 +37,7 @@ export class UsersService {
   private batchProfileResolver?: BatchProfileResolver;
   private sessionRevoker?: SessionRevoker;
   private readonly userRevokedHooks: UserRevokedHook[] = [];
+  private readonly userActivityHooks: UserActivityChangedHook[] = [];
 
   constructor(private readonly dataSource: DataSource) {}
 
@@ -49,6 +55,10 @@ export class UsersService {
 
   registerUserRevokedHook(hook: UserRevokedHook): void {
     this.userRevokedHooks.push(hook);
+  }
+
+  registerUserActivityHook(hook: UserActivityChangedHook): void {
+    this.userActivityHooks.push(hook);
   }
 
   async resolveProfile(
@@ -369,6 +379,9 @@ export class UsersService {
     });
     if (!is_active) {
       for (const hook of this.userRevokedHooks) hook(userId);
+    }
+    for (const hook of this.userActivityHooks) {
+      hook(userId, account.role, is_active);
     }
     const profile = await this.resolveProfile(account);
     return this.safeUser(account, profile);

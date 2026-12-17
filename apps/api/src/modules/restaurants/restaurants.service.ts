@@ -15,7 +15,7 @@ import {
 export type ImageCleanupHook = (
   url: string | null | undefined,
 ) => Promise<boolean>;
-export type FeedInvalidatorHook = () => void;
+export type FeedInvalidatorHook = (restId?: string) => void;
 export type RestaurantSuspendedHook = (restId: string) => void;
 
 export interface RestaurantRegistration {
@@ -66,8 +66,8 @@ export class RestaurantsService {
     this.restaurantActivationHooks.push(hook);
   }
 
-  private invalidateFeeds(): void {
-    for (const fn of this.feedInvalidators) fn();
+  private invalidateFeeds(restId?: string): void {
+    for (const fn of this.feedInvalidators) fn(restId);
   }
 
   async assertCatalogWritable(restId: string, manager: EntityManager) {
@@ -114,7 +114,7 @@ export class RestaurantsService {
     await manager
       .getRepository(RestaurantProfile)
       .update({ rest_id: locked.rest_id }, { rest_image_url_mobile: url });
-    this.invalidateFeeds();
+    this.invalidateFeeds(locked.rest_id);
     return previousUrl;
   }
 
@@ -407,7 +407,7 @@ export class RestaurantsService {
         .update({ rest_id: restId }, { activation_status });
       return (await this.profileById(restId, manager))!;
     });
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     for (const fn of this.restaurantActivationHooks) fn(restId);
     if (activation_status === 'Suspended') {
       for (const fn of this.restaurantSuspendedHooks) fn(restId);
@@ -526,7 +526,7 @@ export class RestaurantsService {
         };
       },
     );
-    this.invalidateFeeds();
+    this.invalidateFeeds(saved.rest_id);
     if (previousImageUrl) {
       void this.imageCleanupHook?.(previousImageUrl);
     }

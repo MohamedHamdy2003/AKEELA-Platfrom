@@ -1,11 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { SwrCache } from '../../common/cache/swr-cache';
+import {
+  ClientFeedSeedStore,
+  gumbelPerturbedScore,
+} from '../../common/ranking/probabilistic-ranker';
 import { Environment } from '../../config/environment';
 import { PublicOfferFeedItemResponse } from './offers-feed.dto';
 
-const FEED_CACHE_TTL_MS = 20_000;
-const FEED_CACHE_MAX_ENTRIES = 100;
+const FEED_FRESH_TTL_MS = 30_000;
+const FEED_STALE_TTL_MS = 90_000;
+const SCORED_POOL_LIMIT = 1500;
+const POOL_CACHE_KEY = 'offers:scored-pool:v1';
+
+/**
+ * Gumbel-Max temperature controlling exploration vs exploitation on Home offers.
+ * Preserves strong score dominance while rotating spotlight offers on pull-to-refresh.
+ */
+export const OFFER_RANK_TEMPERATURE = 14;
 
 const cairoClockFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Cairo',
@@ -27,10 +40,41 @@ interface RawOfferFeedRow {
   expires_at: Date | string;
   rest_title: string;
   rest_image_url_mobile: string | null;
+  opens_at: string;
+  closes_at: string;
   is_open: boolean;
   discount_percentage: number | string;
   orders_count: number | string;
+  rank_score: number | string;
   total_matches: number | string;
+}
+
+interface CachedOfferEntry {
+  offer_id: string;
+  offer_id_big: bigint;
+  rest_id: string;
+  offer_title: string;
+  offer_description: string | null;
+  initial_price: string;
+  real_price: string;
+  offer_image_url: string | null;
+  starts_at_iso: string;
+  expires_at_iso: string;
+  starts_at_ms: number;
+  expires_at_ms: number;
+  rest_title: string;
+  rest_image_url_mobile: string | null;
+  opens_at: string;
+  closes_at: string;
+  discount_percentage: number;
+  orders_count: number;
+  rank_score: number;
+}
+
+interface ScoredOfferPool {
+  entries: CachedOfferEntry[];
+  totalMatches: number;
+  truncated: boolean;
 }
 
 function toIso(value: Date | string): string {
@@ -39,28 +83,125 @@ function toIso(value: Date | string): string {
     : new Date(value).toISOString();
 }
 
+function normalizeTimeHms(value: string): string {
+  return value.length === 5 ? `${value}:00` : value;
+}
+
+function isOpenAtCairoTime(
+  opensAt: string,
+  closesAt: string,
+  cairoTime: string,
+): boolean {
+  const opens = normalizeTimeHms(opensAt);
+  const closes = normalizeTimeHms(closesAt);
+  if (opens < closes) {
+    return cairoTime >= opens && cairoTime < closes;
+  }
+  return cairoTime >= opens || cairoTime < closes;
+}
+
 function isOpenSql(cairoParam: string): string {
   return `(CASE WHEN r.opens_at < r.closes_at THEN (${cairoParam}::time >= r.opens_at AND ${cairoParam}::time < r.closes_at) ELSE (${cairoParam}::time >= r.opens_at OR ${cairoParam}::time < r.closes_at) END)`;
 }
 
+function compareBigIntDesc(a: bigint, b: bigint): number {
+  return a > b ? -1 : a < b ? 1 : 0;
+}
+
+interface RankedOfferCandidate {
+  entry: CachedOfferEntry;
+  isOpen: boolean;
+  sortKey: number;
+  restSlot: number;
+}
+
+function rankDiversityGroup(
+  entries: CachedOfferEntry[],
+  isOpen: boolean,
+  seed: number | null,
+): RankedOfferCandidate[] {
+  if (entries.length === 0) return [];
+
+  // 1) Group by restaurant and rank each restaurant's offers (weighted by rank_score)
+  //    to assign round-robin diversity slots (slot 1 = best/sampled offer per restaurant).
+  const byRestaurant = new Map<
+    string,
+    Array<{ entry: CachedOfferEntry; sortKey: number }>
+  >();
+
+  for (const entry of entries) {
+    const sortKey =
+      seed !== null
+        ? gumbelPerturbedScore(
+            entry.rank_score,
+            OFFER_RANK_TEMPERATURE,
+            seed,
+            entry.offer_id,
+          )
+        : entry.rank_score;
+    const bucket = byRestaurant.get(entry.rest_id);
+    if (bucket) {
+      bucket.push({ entry, sortKey });
+    } else {
+      byRestaurant.set(entry.rest_id, [{ entry, sortKey }]);
+    }
+  }
+
+  const slotted: RankedOfferCandidate[] = [];
+  for (const bucket of byRestaurant.values()) {
+    bucket.sort((a, b) => {
+      if (a.sortKey !== b.sortKey) return b.sortKey - a.sortKey;
+      if (a.entry.rank_score !== b.entry.rank_score)
+        return b.entry.rank_score - a.entry.rank_score;
+      if (a.entry.starts_at_ms !== b.entry.starts_at_ms)
+        return b.entry.starts_at_ms - a.entry.starts_at_ms;
+      return compareBigIntDesc(a.entry.offer_id_big, b.entry.offer_id_big);
+    });
+    for (let i = 0; i < bucket.length; i += 1) {
+      const item = bucket[i]!;
+      slotted.push({
+        entry: item.entry,
+        isOpen,
+        sortKey: item.sortKey,
+        restSlot: i + 1,
+      });
+    }
+  }
+
+  // 2) Order across restaurants: round-robin slot first (strict diversity),
+  //    then probabilistic/composite score descending.
+  slotted.sort((a, b) => {
+    if (a.restSlot !== b.restSlot) return a.restSlot - b.restSlot;
+    if (a.sortKey !== b.sortKey) return b.sortKey - a.sortKey;
+    if (a.entry.rank_score !== b.entry.rank_score)
+      return b.entry.rank_score - a.entry.rank_score;
+    if (a.entry.starts_at_ms !== b.entry.starts_at_ms)
+      return b.entry.starts_at_ms - a.entry.starts_at_ms;
+    return compareBigIntDesc(a.entry.offer_id_big, b.entry.offer_id_big);
+  });
+
+  return slotted;
+}
+
 /**
- * Serves the global Home Page offers feed ranked by a composite relevance score
- * (recent popularity + discount value + freshness cold-start boost + ending-soon urgency)
- * with open-restaurant priority and per-restaurant diversity round-robin.
+ * Serves the global Home Page offers feed using:
+ * 1. A single SWR-cached scored pool (30s fresh / 90s stale + request coalescing,
+ *    zero SQL `ORDER BY RANDOM()`), serving all pages & `open_only` filters from 1 query.
+ * 2. Live expiry filtering (`starts_at <= now < expires_at`) and live Cairo `is_open`
+ *    evaluation on every read so expired offers never leak from cache.
+ * 3. Hard open-restaurant priority + per-restaurant round-robin diversity (`restSlot`).
+ * 4. Temperature-scaled Gumbel-Max (Plackett-Luce weighted sampling without replacement)
+ *    with per-client seed pinning so every pull-to-refresh rotates discovery while
+ *    pagination (page 1 -> page 2 -> ...) stays strictly duplicate-free.
  */
 @Injectable()
 export class OffersFeedService {
-  private readonly cache = new Map<
-    string,
-    {
-      expiresAt: number;
-      value: { items: PublicOfferFeedItemResponse[]; total: number };
-    }
-  >();
-  private readonly inflight = new Map<
-    string,
-    Promise<{ items: PublicOfferFeedItemResponse[]; total: number }>
-  >();
+  private readonly poolCache = new SwrCache<ScoredOfferPool>({
+    freshTtlMs: FEED_FRESH_TTL_MS,
+    staleTtlMs: FEED_STALE_TTL_MS,
+    maxEntries: 4,
+  });
+  private readonly seedStore = new ClientFeedSeedStore();
 
   constructor(
     private readonly dataSource: DataSource,
@@ -68,77 +209,99 @@ export class OffersFeedService {
   ) {}
 
   invalidate(): void {
-    this.cache.clear();
+    this.poolCache.invalidateAll();
   }
 
   async listPublicOffersFeed(options: {
     skip: number;
     take: number;
     openOnly?: boolean;
+    clientKey?: string;
+    seed?: number;
+    deterministic?: boolean;
   }): Promise<{ items: PublicOfferFeedItemResponse[]; total: number }> {
     const openOnly = options.openOnly ?? false;
-    if (
-      this.config.get('NODE_ENV', { infer: true }) === 'test' ||
-      options.skip > 200 ||
-      options.take > 50
-    ) {
-      return this.queryFeed({
+    const isTest = this.config.get('NODE_ENV', { infer: true }) === 'test';
+
+    const pool = await this.poolCache.getOrLoad(
+      POOL_CACHE_KEY,
+      () => this.queryScoredPool(),
+      { enabled: !isTest },
+    );
+
+    if (pool.truncated && options.skip + options.take > pool.entries.length) {
+      return this.queryDirectSlice({
         skip: options.skip,
         take: options.take,
         openOnly,
       });
     }
 
-    const cacheKey = `${options.skip}:${options.take}:${openOnly ? '1' : '0'}`;
-    const nowMs = Date.now();
-    const hit = this.cache.get(cacheKey);
-    if (hit && hit.expiresAt > nowMs) return hit.value;
-    if (hit) this.cache.delete(cacheKey);
+    const now = new Date();
+    const nowMs = now.getTime();
+    const cairoTime = cairoClockFormatter.format(now);
+    const useProbabilistic =
+      options.seed !== undefined || (!isTest && options.deterministic !== true);
+    const seed = useProbabilistic
+      ? this.seedStore.resolveSeed(
+          options.clientKey,
+          options.skip,
+          options.seed,
+        )
+      : null;
 
-    const pending = this.inflight.get(cacheKey);
-    if (pending) return pending;
+    const openEntries: CachedOfferEntry[] = [];
+    const closedEntries: CachedOfferEntry[] = [];
 
-    const promise = this.queryFeed({
-      skip: options.skip,
-      take: options.take,
-      openOnly,
-    })
-      .then((value) => {
-        if (this.cache.size >= FEED_CACHE_MAX_ENTRIES) {
-          const ts = Date.now();
-          for (const [k, entry] of this.cache) {
-            if (entry.expiresAt <= ts) this.cache.delete(k);
-          }
-          if (this.cache.size >= FEED_CACHE_MAX_ENTRIES) {
-            const oldest = this.cache.keys().next().value;
-            if (oldest !== undefined) this.cache.delete(oldest);
-          }
-        }
-        this.cache.set(cacheKey, {
-          expiresAt: Date.now() + FEED_CACHE_TTL_MS,
-          value,
-        });
-        return value;
-      })
-      .finally(() => {
-        this.inflight.delete(cacheKey);
-      });
+    for (const entry of pool.entries) {
+      if (entry.starts_at_ms > nowMs || entry.expires_at_ms <= nowMs) {
+        continue;
+      }
+      const isOpen = isOpenAtCairoTime(
+        entry.opens_at,
+        entry.closes_at,
+        cairoTime,
+      );
+      if (isOpen) {
+        openEntries.push(entry);
+      } else if (!openOnly) {
+        closedEntries.push(entry);
+      }
+    }
 
-    this.inflight.set(cacheKey, promise);
-    return promise;
+    const ranked = [
+      ...rankDiversityGroup(openEntries, true, seed),
+      ...rankDiversityGroup(closedEntries, false, seed),
+    ];
+
+    const total =
+      pool.truncated && !openOnly ? pool.totalMatches : ranked.length;
+    const sliced = ranked.slice(options.skip, options.skip + options.take);
+
+    return {
+      total,
+      items: sliced.map(({ entry, isOpen }) => ({
+        offer_id: entry.offer_id,
+        rest_id: entry.rest_id,
+        offer_title: entry.offer_title,
+        offer_description: entry.offer_description,
+        initial_price: entry.initial_price,
+        real_price: entry.real_price,
+        offer_image_url: entry.offer_image_url,
+        starts_at: entry.starts_at_iso,
+        expires_at: entry.expires_at_iso,
+        rest_title: entry.rest_title,
+        rest_image_url_mobile: entry.rest_image_url_mobile,
+        is_open: isOpen,
+        discount_percentage: entry.discount_percentage,
+        orders_count: entry.orders_count,
+      })),
+    };
   }
 
-  private async queryFeed(options: {
-    skip: number;
-    take: number;
-    openOnly: boolean;
-  }): Promise<{ items: PublicOfferFeedItemResponse[]; total: number }> {
-    const now = new Date();
-    const cairoTime = cairoClockFormatter.format(now);
-    const openOnly = options.openOnly;
+  private buildScoredSql(openOnly: boolean): string {
     const openExpr = isOpenSql('$2');
-
-    const sql = `
+    return `
       WITH offer_demand AS (
         SELECT
           oi.offer_id,
@@ -176,6 +339,8 @@ export class OffersFeedService {
           o.created_at,
           r.rest_title,
           r.rest_image_url_mobile,
+          r.opens_at,
+          r.closes_at,
           ${openExpr} AS is_open,
           COALESCE(d.orders_30d, 0)::bigint AS orders_count,
           COALESCE(d.orders_7d, 0)::bigint AS orders_7d,
@@ -201,6 +366,7 @@ export class OffersFeedService {
           ON u.user_id = r.user_id
          AND u.role = 'Restaurant'
          AND u.is_active = true
+         AND u.deleted_at IS NULL
          AND u.email_verified_at IS NOT NULL
         LEFT JOIN offer_demand d
           ON d.offer_id = o.offer_id
@@ -251,9 +417,12 @@ export class OffersFeedService {
         expires_at,
         rest_title,
         rest_image_url_mobile,
+        opens_at::text AS opens_at,
+        closes_at::text AS closes_at,
         is_open,
         discount_percentage,
         orders_count,
+        rank_score,
         total_matches
       FROM diversified
       ORDER BY
@@ -265,17 +434,68 @@ export class OffersFeedService {
       LIMIT $3
       OFFSET $4
     `;
+  }
 
-    const rows = (await this.dataSource.query(sql, [
+  private async queryScoredPool(): Promise<ScoredOfferPool> {
+    const now = new Date();
+    const cairoTime = cairoClockFormatter.format(now);
+    const rows = (await this.dataSource.query(this.buildScoredSql(false), [
       now,
       cairoTime,
-      options.take,
-      options.skip,
+      SCORED_POOL_LIMIT,
+      0,
     ])) as RawOfferFeedRow[];
+
+    const totalMatches = rows.length ? Number(rows[0]!.total_matches) : 0;
+    const entries: CachedOfferEntry[] = rows.map((row) => {
+      const startsIso = toIso(row.starts_at);
+      const expiresIso = toIso(row.expires_at);
+      return {
+        offer_id: row.offer_id,
+        offer_id_big: BigInt(row.offer_id),
+        rest_id: row.rest_id,
+        offer_title: row.offer_title,
+        offer_description: row.offer_description ?? null,
+        initial_price: row.initial_price,
+        real_price: row.real_price,
+        offer_image_url: row.offer_image_url ?? null,
+        starts_at_iso: startsIso,
+        expires_at_iso: expiresIso,
+        starts_at_ms: Date.parse(startsIso),
+        expires_at_ms: Date.parse(expiresIso),
+        rest_title: row.rest_title,
+        rest_image_url_mobile: row.rest_image_url_mobile ?? null,
+        opens_at: row.opens_at,
+        closes_at: row.closes_at,
+        discount_percentage: Number(row.discount_percentage),
+        orders_count: Number(row.orders_count),
+        rank_score: Number(row.rank_score ?? 0),
+      };
+    });
+
+    return {
+      entries,
+      totalMatches,
+      truncated: totalMatches > entries.length,
+    };
+  }
+
+  private async queryDirectSlice(options: {
+    skip: number;
+    take: number;
+    openOnly: boolean;
+  }): Promise<{ items: PublicOfferFeedItemResponse[]; total: number }> {
+    const now = new Date();
+    const cairoTime = cairoClockFormatter.format(now);
+    const rows = (await this.dataSource.query(
+      this.buildScoredSql(options.openOnly),
+      [now, cairoTime, options.take, options.skip],
+    )) as RawOfferFeedRow[];
 
     let total = rows.length ? Number(rows[0]!.total_matches) : 0;
 
     if (rows.length === 0 && options.skip > 0) {
+      const openExpr = isOpenSql('$2');
       const countSql = `
         SELECT COUNT(*)::int AS total
         FROM offers o
@@ -287,15 +507,16 @@ export class OffersFeedService {
           ON u.user_id = r.user_id
          AND u.role = 'Restaurant'
          AND u.is_active = true
+         AND u.deleted_at IS NULL
          AND u.email_verified_at IS NOT NULL
         WHERE o.is_active = true
           AND o.starts_at <= $1::timestamptz
           AND o.expires_at > $1::timestamptz
-          ${openOnly ? `AND ${openExpr}` : ''}
+          ${options.openOnly ? `AND ${openExpr}` : ''}
       `;
       const [countRow] = (await this.dataSource.query(
         countSql,
-        openOnly ? [now, cairoTime] : [now],
+        options.openOnly ? [now, cairoTime] : [now],
       )) as Array<{ total: number | string }>;
       total = Number(countRow?.total ?? 0);
     }

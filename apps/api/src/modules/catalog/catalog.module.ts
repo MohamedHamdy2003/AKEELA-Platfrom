@@ -1,4 +1,6 @@
 import { Module, OnModuleInit } from '@nestjs/common';
+import { UsersModule } from '../users/users.module';
+import { UsersService } from '../users/users.service';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { CatalogService } from './catalog.service';
@@ -15,7 +17,7 @@ import { RestaurantsFeedService } from './restaurants-feed.service';
 import { CatalogSearchService } from './search.service';
 
 @Module({
-  imports: [RestaurantsModule],
+  imports: [UsersModule, RestaurantsModule],
   controllers: [
     RestaurantCategoriesController,
     RestaurantProductsController,
@@ -41,18 +43,30 @@ import { CatalogSearchService } from './search.service';
 })
 export class CatalogModule implements OnModuleInit {
   constructor(
+    private readonly users: UsersService,
     private readonly restaurants: RestaurantsService,
     private readonly catalog: CatalogService,
     private readonly offersFeed: OffersFeedService,
     private readonly restaurantsFeed: RestaurantsFeedService,
+    private readonly searchService: CatalogSearchService,
   ) {}
 
   onModuleInit(): void {
-    const invalidateAll = () => {
+    const invalidateGlobalFeedsAndSearch = () => {
       this.offersFeed.invalidate();
       this.restaurantsFeed.invalidate();
+      this.searchService.invalidate();
     };
-    this.restaurants.registerFeedInvalidator(invalidateAll);
-    this.catalog.registerFeedInvalidator(invalidateAll);
+    const invalidateAllPublic = (restId?: string) => {
+      invalidateGlobalFeedsAndSearch();
+      this.catalog.invalidatePublicCache(restId);
+    };
+    this.restaurants.registerFeedInvalidator(invalidateAllPublic);
+    this.catalog.registerFeedInvalidator(invalidateGlobalFeedsAndSearch);
+    this.users.registerUserActivityHook((_userId, role) => {
+      if (role === 'Restaurant') {
+        invalidateAllPublic();
+      }
+    });
   }
 }

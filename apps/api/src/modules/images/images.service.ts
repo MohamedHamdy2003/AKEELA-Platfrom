@@ -4,7 +4,6 @@ import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import sharp from 'sharp';
 import { Environment } from '../../config/environment';
 import { Semaphore } from '../../common/concurrency';
 import { AuthActor } from '../../common/http/current-actor.decorator';
@@ -14,16 +13,9 @@ import { CustomersService } from '../customers/customers.service';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { ImagesCleanupService } from './images-cleanup.service';
+import { encodeOptimizedWebp, ImageTarget } from './image-encoder';
 
-export type ImageTarget = 'avatar' | 'restaurant' | 'product' | 'offer';
-const TARGET_MAX_DIMENSION: Record<ImageTarget, number> = {
-  avatar: 512,
-  product: 1280,
-  offer: 1280,
-  restaurant: 1600,
-};
-sharp.cache(false);
-sharp.concurrency(1);
+export type { ImageTarget } from './image-encoder';
 const sharpConcurrency = new Semaphore(2, 16);
 
 @Injectable()
@@ -92,29 +84,7 @@ export class ImagesService implements OnModuleInit {
     let encoded: Buffer;
     try {
       encoded = await sharpConcurrency.run(
-        async () => {
-          const decoder = sharp(buffer, {
-            limitInputPixels: 16_777_216,
-            failOn: 'error',
-          });
-          const meta = await decoder.metadata();
-          if (
-            !['jpeg', 'png', 'webp'].includes(meta.format ?? '') ||
-            (meta.pages ?? 1) > 1
-          )
-            throw new Error();
-          const maxDim = TARGET_MAX_DIMENSION[target];
-          return decoder
-            .rotate()
-            .resize({
-              width: maxDim,
-              height: maxDim,
-              fit: 'inside',
-              withoutEnlargement: true,
-            })
-            .webp({ quality: 82, effort: 4, smartSubsample: true })
-            .toBuffer();
-        },
+        () => encodeOptimizedWebp(buffer, target),
         { signal },
       );
     } catch (error) {
