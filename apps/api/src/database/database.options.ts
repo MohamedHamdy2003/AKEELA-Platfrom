@@ -17,7 +17,7 @@ export function databaseOptions(
     migrationsRun: false,
     logging: false,
     extra: {
-      max: 20,
+      max: 25,
       ...(process.env.NODE_ENV === 'test' ? {} : { min: 4 }),
       idleTimeoutMillis: 120_000,
       connectionTimeoutMillis: 5000,

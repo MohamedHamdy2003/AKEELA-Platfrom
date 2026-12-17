@@ -1,9 +1,12 @@
 import { moneyCents, moneyAmount } from '../../common/money';
 import { cairoDateString } from '../../common/time';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager, In } from 'typeorm';
+import { SwrCache } from '../../common/cache/swr-cache';
 import { ApiError } from '../../common/http/api-error';
 import { AuthActor } from '../../common/http/current-actor.decorator';
+import { Environment } from '../../config/environment';
 import { RestaurantProfile } from '../restaurants/entities/restaurant-profile.entity';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import {
@@ -43,7 +46,7 @@ const cairoClockFormatter = new Intl.DateTimeFormat('en-GB', {
 export type CatalogImageCleanupHook = (
   url: string | null | undefined,
 ) => Promise<boolean>;
-export type CatalogFeedInvalidatorHook = () => void;
+export type CatalogFeedInvalidatorHook = (restId?: string) => void;
 export type BeforeAddonDeleteHook = (
   restId: string,
   addonId: string,
@@ -55,17 +58,43 @@ export type BeforeOfferDeleteHook = (
   manager: EntityManager,
 ) => Promise<void>;
 
+const PUBLIC_MENU_FRESH_TTL_MS = 45_000;
+const PUBLIC_MENU_STALE_TTL_MS = 120_000;
+const PUBLIC_OFFERS_FRESH_TTL_MS = 30_000;
+const PUBLIC_OFFERS_STALE_TTL_MS = 60_000;
+const PUBLIC_MENU_MAX_ENTRIES = 2_000;
+
 @Injectable()
 export class CatalogService {
   private imageCleanupHook?: CatalogImageCleanupHook;
   private readonly feedInvalidators: CatalogFeedInvalidatorHook[] = [];
   private beforeAddonDeleteHook?: BeforeAddonDeleteHook;
   private beforeOfferDeleteHook?: BeforeOfferDeleteHook;
+  private readonly publicMenuCache = new SwrCache<unknown>({
+    freshTtlMs: PUBLIC_MENU_FRESH_TTL_MS,
+    staleTtlMs: PUBLIC_MENU_STALE_TTL_MS,
+    maxEntries: PUBLIC_MENU_MAX_ENTRIES,
+  });
 
   constructor(
     private readonly dataSource: DataSource,
     private readonly restaurants: RestaurantsService,
+    @Optional() private readonly config?: ConfigService<Environment, true>,
   ) {}
+
+  private isPublicCacheEnabled(): boolean {
+    const env =
+      this.config?.get('NODE_ENV', { infer: true }) ?? process.env.NODE_ENV;
+    return env !== 'test';
+  }
+
+  invalidatePublicCache(restId?: string): void {
+    if (restId) {
+      this.publicMenuCache.invalidatePrefix(`rest:${restId}:`);
+      return;
+    }
+    this.publicMenuCache.invalidateAll();
+  }
 
   registerImageCleanup(hook: CatalogImageCleanupHook): void {
     this.imageCleanupHook = hook;
@@ -83,8 +112,9 @@ export class CatalogService {
     this.beforeOfferDeleteHook = hook;
   }
 
-  private invalidateFeeds(): void {
-    for (const fn of this.feedInvalidators) fn();
+  private invalidateFeeds(restId?: string): void {
+    this.invalidatePublicCache(restId);
+    for (const fn of this.feedInvalidators) fn(restId);
   }
 
   private async runWithDeadlockRetry<T>(work: () => Promise<T>): Promise<T> {
@@ -155,7 +185,7 @@ export class CatalogService {
       previousUrl = item.offer_image_url ?? null;
       await repo.update({ offer_id: id }, { offer_image_url: url });
     }
-    this.invalidateFeeds();
+    this.invalidateFeeds(profile.rest_id);
     return previousUrl;
   }
 
@@ -465,7 +495,7 @@ export class CatalogService {
     restId: string,
     dto: CreateCategoryDto,
   ): Promise<Category> {
-    return this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const repo = manager.getRepository(Category);
       const existing = await repo
@@ -503,6 +533,8 @@ export class CatalogService {
 
       return repo.save(category);
     });
+    this.invalidateFeeds(restId);
+    return saved;
   }
 
   async updateCategory(
@@ -587,7 +619,7 @@ export class CatalogService {
       });
       return { category: saved, productCount };
     });
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     return result;
   }
 
@@ -661,7 +693,7 @@ export class CatalogService {
         );
       }),
     );
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
   }
 
   // --- Feature 06: Products ---
@@ -812,7 +844,7 @@ export class CatalogService {
 
       return prodRepo.save(product);
     });
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     return saved;
   }
 
@@ -927,7 +959,7 @@ export class CatalogService {
         };
       },
     );
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     if (previousImageUrl) {
       void this.imageCleanupHook?.(previousImageUrl);
     }
@@ -993,7 +1025,7 @@ export class CatalogService {
         return oldImage;
       }),
     );
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     if (previousImageUrl) {
       void this.imageCleanupHook?.(previousImageUrl);
     }
@@ -1152,7 +1184,7 @@ export class CatalogService {
     linkedProductIds: string[];
     linkedCategoryIds: string[];
   }> {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       await this.restaurants.assertCatalogWritable(restId, manager);
       const scope: AddonScope = dto.scope ?? 'products';
       this.assertScopeTargetsValid(scope, dto.category_ids, dto.product_ids);
@@ -1214,6 +1246,8 @@ export class CatalogService {
         linkedCategoryIds: sortBigIntIds(categoryIds),
       };
     });
+    this.invalidateFeeds(restId);
+    return result;
   }
 
   async updateAddon(
@@ -1225,7 +1259,7 @@ export class CatalogService {
     linkedProductIds: string[];
     linkedCategoryIds: string[];
   }> {
-    return this.runWithDeadlockRetry(() =>
+    const result = await this.runWithDeadlockRetry(() =>
       this.dataSource.transaction(async (manager) => {
         await this.restaurants.assertCatalogWritable(restId, manager);
         const repo = manager.getRepository(Addon);
@@ -1383,6 +1417,8 @@ export class CatalogService {
         };
       }),
     );
+    this.invalidateFeeds(restId);
+    return result;
   }
 
   async deleteAddon(restId: string, addonId: string): Promise<void> {
@@ -1409,6 +1445,7 @@ export class CatalogService {
         await repo.delete({ rest_id: restId, addon_id: addonId });
       }),
     );
+    this.invalidateFeeds(restId);
   }
 
   async listProductAddons(
@@ -1470,7 +1507,7 @@ export class CatalogService {
     linkedProductIds: string[];
     linkedCategoryIds: string[];
   }> {
-    return this.runWithDeadlockRetry(() =>
+    const result = await this.runWithDeadlockRetry(() =>
       this.dataSource.transaction(async (manager) => {
         await this.restaurants.assertCatalogWritable(restId, manager);
         const prod = await manager
@@ -1552,6 +1589,8 @@ export class CatalogService {
         return { link: saved, addon, linkedProductIds, linkedCategoryIds: [] };
       }),
     );
+    this.invalidateFeeds(restId);
+    return result;
   }
 
   // --- Feature 08: Offers ---
@@ -1568,7 +1607,11 @@ export class CatalogService {
     }
 
     const result = await qb.execute();
-    return result.affected ?? 0;
+    const affected = result.affected ?? 0;
+    if (affected > 0) {
+      this.invalidateFeeds(restId);
+    }
+    return affected;
   }
 
   async listOffers(
@@ -1665,7 +1708,7 @@ export class CatalogService {
 
       return repo.save(offer);
     });
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     return saved;
   }
 
@@ -1792,7 +1835,7 @@ export class CatalogService {
         };
       },
     );
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     if (previousImageUrl) {
       void this.imageCleanupHook?.(previousImageUrl);
     }
@@ -1823,7 +1866,7 @@ export class CatalogService {
         return oldImage;
       }),
     );
-    this.invalidateFeeds();
+    this.invalidateFeeds(restId);
     if (previousImageUrl) {
       void this.imageCleanupHook?.(previousImageUrl);
     }
@@ -1859,162 +1902,245 @@ export class CatalogService {
   }
 
   async getPublicRestaurant(restId: string): Promise<RestaurantProfile> {
-    return this.restaurants.getPublic(restId);
+    return this.publicMenuCache.getOrLoad(
+      `rest:${restId}:profile`,
+      () => this.restaurants.getPublic(restId),
+      { enabled: this.isPublicCacheEnabled() },
+    );
   }
 
   async countActiveOffers(restId: string): Promise<number> {
-    const now = new Date();
-    return this.dataSource
-      .getRepository(Offer)
-      .createQueryBuilder('o')
-      .where(
-        'o.rest_id = :restId AND o.is_active = true AND o.starts_at <= :now AND o.expires_at > :now',
-        { restId, now },
-      )
-      .getCount();
+    return this.publicMenuCache.getOrLoad(
+      `rest:${restId}:offers-count`,
+      () => {
+        const now = new Date();
+        return this.dataSource
+          .getRepository(Offer)
+          .createQueryBuilder('o')
+          .where(
+            'o.rest_id = :restId AND o.is_active = true AND o.starts_at <= :now AND o.expires_at > :now',
+            { restId, now },
+          )
+          .getCount();
+      },
+      {
+        enabled: this.isPublicCacheEnabled(),
+        freshTtlMs: PUBLIC_OFFERS_FRESH_TTL_MS,
+        staleTtlMs: PUBLIC_OFFERS_STALE_TTL_MS,
+      },
+    );
   }
 
   async listPublicCategories(
     restId: string,
     pagination: { skip: number; take: number },
   ): Promise<{ items: Category[]; total: number }> {
-    await this.getPublicRestaurant(restId);
+    const cacheable =
+      this.isPublicCacheEnabled() &&
+      pagination.skip <= 500 &&
+      pagination.take <= 100;
+    return this.publicMenuCache.getOrLoad(
+      `rest:${restId}:cats:${pagination.skip}:${pagination.take}`,
+      async () => {
+        await this.getPublicRestaurant(restId);
+        const qb = this.dataSource
+          .getRepository(Category)
+          .createQueryBuilder('c')
+          .where('c.rest_id = :restId AND c.is_active = true', { restId })
+          .orderBy('c.display_order', 'ASC')
+          .addOrderBy('c.cat_id', 'ASC')
+          .skip(pagination.skip)
+          .take(pagination.take);
 
-    const qb = this.dataSource
-      .getRepository(Category)
-      .createQueryBuilder('c')
-      .where('c.rest_id = :restId AND c.is_active = true', { restId })
-      .orderBy('c.display_order', 'ASC')
-      .addOrderBy('c.cat_id', 'ASC')
-      .skip(pagination.skip)
-      .take(pagination.take);
-
-    const [items, total] = await qb.getManyAndCount();
-    return { items, total };
+        const [items, total] = await qb.getManyAndCount();
+        return { items, total };
+      },
+      { enabled: cacheable },
+    );
   }
 
   async listPublicProducts(
     restId: string,
     query: { cat_id?: string; skip: number; take: number },
   ): Promise<{ items: Product[]; total: number }> {
-    await this.getPublicRestaurant(restId);
+    const cacheable =
+      this.isPublicCacheEnabled() && query.skip <= 500 && query.take <= 100;
+    return this.publicMenuCache.getOrLoad(
+      `rest:${restId}:prods:${query.cat_id ?? 'all'}:${query.skip}:${query.take}`,
+      async () => {
+        await this.getPublicRestaurant(restId);
 
-    if (query.cat_id !== undefined) {
-      const cat = await this.dataSource.getRepository(Category).findOneBy({
-        rest_id: restId,
-        cat_id: query.cat_id,
-        is_active: true,
-      });
-      if (!cat) throw new ApiError(404, 'NOT_FOUND', 'Category not found.');
-    }
+        if (query.cat_id !== undefined) {
+          const cat = await this.dataSource.getRepository(Category).findOneBy({
+            rest_id: restId,
+            cat_id: query.cat_id,
+            is_active: true,
+          });
+          if (!cat) throw new ApiError(404, 'NOT_FOUND', 'Category not found.');
+        }
 
-    const qb = this.dataSource
-      .getRepository(Product)
-      .createQueryBuilder('p')
-      .innerJoin(
-        Category,
-        'category',
-        'category.cat_id = p.cat_id AND category.rest_id = p.rest_id AND category.is_active = true',
-      )
-      .where('p.rest_id = :restId AND p.is_active = true', { restId });
+        const qb = this.dataSource
+          .getRepository(Product)
+          .createQueryBuilder('p')
+          .innerJoin(
+            Category,
+            'category',
+            'category.cat_id = p.cat_id AND category.rest_id = p.rest_id AND category.is_active = true',
+          )
+          .where('p.rest_id = :restId AND p.is_active = true', { restId });
 
-    if (query.cat_id !== undefined) {
-      qb.andWhere('p.cat_id = :catId', { catId: query.cat_id });
-    }
+        if (query.cat_id !== undefined) {
+          qb.andWhere('p.cat_id = :catId', { catId: query.cat_id });
+        }
 
-    qb.orderBy('p.created_at', 'DESC')
-      .addOrderBy('p.prod_id', 'DESC')
-      .offset(query.skip)
-      .limit(query.take);
+        qb.orderBy('p.created_at', 'DESC')
+          .addOrderBy('p.prod_id', 'DESC')
+          .offset(query.skip)
+          .limit(query.take);
 
-    const [items, total] = await qb.getManyAndCount();
-    return { items, total };
+        const [items, total] = await qb.getManyAndCount();
+        return { items, total };
+      },
+      { enabled: cacheable },
+    );
   }
 
   async getPublicProductDetails(
     restId: string,
     prodId: string,
   ): Promise<{ product: Product; addons: Addon[] }> {
-    const product = await this.dataSource
-      .getRepository(Product)
-      .createQueryBuilder('p')
-      .innerJoin(
-        Category,
-        'c',
-        'c.cat_id = p.cat_id AND c.rest_id = p.rest_id AND c.is_active = true',
-      )
-      .innerJoin(
-        RestaurantProfile,
-        'r',
-        "r.rest_id = p.rest_id AND r.activation_status = 'Active' AND r.is_active = true",
-      )
-      .innerJoin(
-        'users',
-        'u',
-        'u.user_id = r.user_id AND u.is_active = true AND u.email_verified_at IS NOT NULL',
-      )
-      .where(
-        'p.rest_id = :restId AND p.prod_id = :prodId AND p.is_active = true',
-        { restId, prodId },
-      )
-      .getOne();
+    return this.publicMenuCache.getOrLoad(
+      `rest:${restId}:prod:${prodId}`,
+      async () => {
+        const product = await this.dataSource
+          .getRepository(Product)
+          .createQueryBuilder('p')
+          .innerJoin(
+            Category,
+            'c',
+            'c.cat_id = p.cat_id AND c.rest_id = p.rest_id AND c.is_active = true',
+          )
+          .innerJoin(
+            RestaurantProfile,
+            'r',
+            "r.rest_id = p.rest_id AND r.activation_status = 'Active' AND r.is_active = true",
+          )
+          .innerJoin(
+            'users',
+            'u',
+            'u.user_id = r.user_id AND u.is_active = true AND u.email_verified_at IS NOT NULL',
+          )
+          .where(
+            'p.rest_id = :restId AND p.prod_id = :prodId AND p.is_active = true',
+            { restId, prodId },
+          )
+          .getOne();
 
-    if (!product) throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
+        if (!product)
+          throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
 
-    const addons = await this.dataSource
-      .getRepository(Addon)
-      .createQueryBuilder('a')
-      .where('a.rest_id = :restId AND a.is_active = true', { restId })
-      .andWhere(
-        `(a.scope = 'all' OR (a.scope = 'categories' AND EXISTS (SELECT 1 FROM category_addons ca WHERE ca.rest_id = a.rest_id AND ca.addon_id = a.addon_id AND ca.cat_id = :catId)) OR (a.scope = 'products' AND EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.prod_id = :prodId AND pa.is_active = true)))`,
-        { catId: product.cat_id, prodId },
-      )
-      .orderBy('a.addon_id', 'ASC')
-      .getMany();
+        const addons = await this.dataSource
+          .getRepository(Addon)
+          .createQueryBuilder('a')
+          .where('a.rest_id = :restId AND a.is_active = true', { restId })
+          .andWhere(
+            `(a.scope = 'all' OR (a.scope = 'categories' AND EXISTS (SELECT 1 FROM category_addons ca WHERE ca.rest_id = a.rest_id AND ca.addon_id = a.addon_id AND ca.cat_id = :catId)) OR (a.scope = 'products' AND EXISTS (SELECT 1 FROM product_addons pa WHERE pa.rest_id = a.rest_id AND pa.addon_id = a.addon_id AND pa.prod_id = :prodId AND pa.is_active = true)))`,
+            { catId: product.cat_id, prodId },
+          )
+          .orderBy('a.addon_id', 'ASC')
+          .getMany();
 
-    return { product, addons };
+        return { product, addons };
+      },
+      { enabled: this.isPublicCacheEnabled() },
+    );
   }
 
   async listPublicOffers(
     restId: string,
     pagination: { skip: number; take: number },
   ): Promise<{ items: Offer[]; total: number }> {
-    await this.getPublicRestaurant(restId);
+    const cacheable =
+      this.isPublicCacheEnabled() &&
+      pagination.skip <= 500 &&
+      pagination.take <= 100;
+    const key = `rest:${restId}:offers:${pagination.skip}:${pagination.take}`;
+    const load = async () => {
+      await this.getPublicRestaurant(restId);
 
-    const now = new Date();
-    const qb = this.dataSource
-      .getRepository(Offer)
-      .createQueryBuilder('o')
-      .where('o.rest_id = :restId', { restId })
-      .andWhere('o.is_active = true')
-      .andWhere('o.starts_at <= :now', { now })
-      .andWhere('o.expires_at > :now', { now })
-      .orderBy('o.starts_at', 'DESC')
-      .addOrderBy('o.offer_id', 'DESC')
-      .skip(pagination.skip)
-      .take(pagination.take);
+      const now = new Date();
+      const qb = this.dataSource
+        .getRepository(Offer)
+        .createQueryBuilder('o')
+        .where('o.rest_id = :restId', { restId })
+        .andWhere('o.is_active = true')
+        .andWhere('o.starts_at <= :now', { now })
+        .andWhere('o.expires_at > :now', { now })
+        .orderBy('o.starts_at', 'DESC')
+        .addOrderBy('o.offer_id', 'DESC')
+        .skip(pagination.skip)
+        .take(pagination.take);
 
-    const [items, total] = await qb.getManyAndCount();
-    return { items, total };
+      const [items, total] = await qb.getManyAndCount();
+      return { items, total };
+    };
+
+    const result = await this.publicMenuCache.getOrLoad(key, load, {
+      enabled: cacheable,
+      freshTtlMs: PUBLIC_OFFERS_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_OFFERS_STALE_TTL_MS,
+    });
+
+    const nowMs = Date.now();
+    if (
+      cacheable &&
+      result.items.some((offer) => offer.expires_at.getTime() <= nowMs)
+    ) {
+      this.publicMenuCache.invalidateKey(key);
+      return this.publicMenuCache.getOrLoad(key, load, {
+        enabled: true,
+        freshTtlMs: PUBLIC_OFFERS_FRESH_TTL_MS,
+        staleTtlMs: PUBLIC_OFFERS_STALE_TTL_MS,
+      });
+    }
+    return result;
   }
 
   async getPublicOffer(restId: string, offerId: string): Promise<Offer> {
-    await this.getPublicRestaurant(restId);
+    const key = `rest:${restId}:offer:${offerId}`;
+    const enabled = this.isPublicCacheEnabled();
+    const offer = await this.publicMenuCache.getOrLoad(
+      key,
+      async () => {
+        await this.getPublicRestaurant(restId);
 
-    const now = new Date();
-    const offer = await this.dataSource
-      .getRepository(Offer)
-      .createQueryBuilder('o')
-      .where('o.rest_id = :restId AND o.offer_id = :offerId', {
-        restId,
-        offerId,
-      })
-      .andWhere('o.is_active = true')
-      .andWhere('o.starts_at <= :now', { now })
-      .andWhere('o.expires_at > :now', { now })
-      .getOne();
+        const now = new Date();
+        const found = await this.dataSource
+          .getRepository(Offer)
+          .createQueryBuilder('o')
+          .where('o.rest_id = :restId AND o.offer_id = :offerId', {
+            restId,
+            offerId,
+          })
+          .andWhere('o.is_active = true')
+          .andWhere('o.starts_at <= :now', { now })
+          .andWhere('o.expires_at > :now', { now })
+          .getOne();
 
-    if (!offer) throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
+        if (!found) throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
+        return found;
+      },
+      {
+        enabled,
+        freshTtlMs: PUBLIC_OFFERS_FRESH_TTL_MS,
+        staleTtlMs: PUBLIC_OFFERS_STALE_TTL_MS,
+      },
+    );
+
+    if (enabled && offer.expires_at.getTime() <= Date.now()) {
+      this.publicMenuCache.invalidateKey(key);
+      throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
+    }
     return offer;
   }
 
