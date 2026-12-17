@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Param,
   Patch,
@@ -49,6 +50,17 @@ export class AdminRestaurantsController {
       data: items,
       meta: paginationMeta(total, pagination.page, pagination.per_page),
     };
+  }
+
+  @Get(':rest_id/password')
+  @Header('Cache-Control', 'no-store')
+  async portalPassword(
+    @CurrentActor() actor: AuthActor,
+    @Param('rest_id') restId: string,
+  ) {
+    this.assertAdmin(actor);
+    const credentials = await this.restaurants.getPortalPassword(restId);
+    return reply(credentials, 'Restaurant credentials returned.');
   }
 
   @Patch(':rest_id/activation')

@@ -1,8 +1,13 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   AlertTriangle,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
   Search,
   X,
 } from 'lucide-react';
@@ -11,7 +16,10 @@ import {
   CustomSelect,
   type CustomSelectOption,
 } from '@akeela/portal/custom-select';
-import type { RestaurantReview } from '@akeela/portal/models';
+import type {
+  RestaurantPortalCredentials,
+  RestaurantReview,
+} from '@akeela/portal/models';
 import {
   ActivityBadge,
   Failure,
@@ -55,9 +63,89 @@ export function Restaurants({
       null,
     ),
     [actionBusy, setActionBusy] = useState(false),
-    [actionError, setActionError] = useState<unknown>(null);
+    [actionError, setActionError] = useState<unknown>(null),
+    [revealedPasswords, setRevealedPasswords] = useState<
+      Record<string, string | null>
+    >({}),
+    [loadingPasswordIds, setLoadingPasswordIds] = useState<
+      Record<string, boolean>
+    >({}),
+    [copiedKey, setCopiedKey] = useState<string | null>(null),
+    [credentialError, setCredentialError] = useState<unknown>(null);
 
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const flashCopied = (key: string) => {
+    setCopiedKey(key);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedKey((current) => (current === key ? null : current));
+    }, 2000);
+  };
+
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      flashCopied(key);
+    } catch {
+      setCredentialError(new Error('تعذّر النسخ إلى الحافظة.'));
+    }
+  };
+
+  const fetchPortalPassword = async (
+    restId: string,
+  ): Promise<string | null> => {
+    setLoadingPasswordIds((current) => ({ ...current, [restId]: true }));
+    setCredentialError(null);
+    try {
+      const response = await api.request<RestaurantPortalCredentials>(
+        `/admin/restaurants/${restId}/password`,
+        { noCache: true },
+      );
+      return response.data.password ?? null;
+    } catch (cause) {
+      setCredentialError(cause);
+      return null;
+    } finally {
+      setLoadingPasswordIds((current) => {
+        const next = { ...current };
+        delete next[restId];
+        return next;
+      });
+    }
+  };
+
+  const togglePasswordVisibility = async (restId: string) => {
+    if (Object.prototype.hasOwnProperty.call(revealedPasswords, restId)) {
+      setRevealedPasswords((current) => {
+        const next = { ...current };
+        delete next[restId];
+        return next;
+      });
+      return;
+    }
+    const password = await fetchPortalPassword(restId);
+    if (password !== null) {
+      setRevealedPasswords((current) => ({ ...current, [restId]: password }));
+    }
+  };
+
+  const copyPassword = async (restId: string) => {
+    const password = await fetchPortalPassword(restId);
+    if (password !== null) {
+      if (Object.prototype.hasOwnProperty.call(revealedPasswords, restId)) {
+        setRevealedPasswords((current) => ({ ...current, [restId]: password }));
+      }
+      await copyText(`pass:${restId}`, password);
+    }
+  };
 
   useEffect(() => {
     const trimmed = searchInput.trim();
@@ -230,7 +318,126 @@ export function Restaurants({
                           verified={!!item.owner.email_verified_at}
                         />
                       )}
+                      {item.owner?.email && (
+                        <button
+                          type="button"
+                          className={`cred-icon-btn${copiedKey === `email:${item.profile.rest_id}` ? ' is-copied' : ''}`}
+                          aria-label={`نسخ بريد ${item.profile.rest_title}`}
+                          title={
+                            copiedKey === `email:${item.profile.rest_id}`
+                              ? 'تم نسخ البريد'
+                              : 'نسخ البريد الإلكتروني'
+                          }
+                          onClick={() =>
+                            void copyText(
+                              `email:${item.profile.rest_id}`,
+                              item.owner!.email,
+                            )
+                          }
+                        >
+                          {copiedKey === `email:${item.profile.rest_id}` ? (
+                            <Check size={14} aria-hidden="true" />
+                          ) : (
+                            <Copy size={14} aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
                     </p>
+                    {item.has_saved_password !== false && (
+                      <div className="cred-detail-password">
+                        <span className="cred-detail-label">كلمة المرور</span>
+                        <div className="cred-password-cell">
+                          <span className="cred-password-pill">
+                            {Object.prototype.hasOwnProperty.call(
+                              revealedPasswords,
+                              item.profile.rest_id,
+                            ) ? (
+                              <bdi className="cred-secret">
+                                {revealedPasswords[item.profile.rest_id]}
+                              </bdi>
+                            ) : (
+                              <span
+                                className="cred-dots"
+                                aria-label="كلمة المرور مخفية"
+                              >
+                                ••••••••
+                              </span>
+                            )}
+                          </span>
+                          <div className="cred-actions">
+                            <button
+                              type="button"
+                              className={`cred-icon-btn${Object.prototype.hasOwnProperty.call(revealedPasswords, item.profile.rest_id) ? ' is-revealed' : ''}`}
+                              aria-label={
+                                Object.prototype.hasOwnProperty.call(
+                                  revealedPasswords,
+                                  item.profile.rest_id,
+                                )
+                                  ? `إخفاء كلمة مرور ${item.profile.rest_title}`
+                                  : `إظهار كلمة مرور ${item.profile.rest_title}`
+                              }
+                              aria-pressed={Object.prototype.hasOwnProperty.call(
+                                revealedPasswords,
+                                item.profile.rest_id,
+                              )}
+                              title={
+                                Object.prototype.hasOwnProperty.call(
+                                  revealedPasswords,
+                                  item.profile.rest_id,
+                                )
+                                  ? 'إخفاء كلمة المرور'
+                                  : 'إظهار كلمة المرور'
+                              }
+                              disabled={
+                                !!loadingPasswordIds[item.profile.rest_id]
+                              }
+                              onClick={() =>
+                                void togglePasswordVisibility(
+                                  item.profile.rest_id,
+                                )
+                              }
+                            >
+                              {loadingPasswordIds[item.profile.rest_id] ? (
+                                <Loader2
+                                  size={14}
+                                  className="cred-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : Object.prototype.hasOwnProperty.call(
+                                  revealedPasswords,
+                                  item.profile.rest_id,
+                                ) ? (
+                                <EyeOff size={14} aria-hidden="true" />
+                              ) : (
+                                <Eye size={14} aria-hidden="true" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className={`cred-icon-btn${copiedKey === `pass:${item.profile.rest_id}` ? ' is-copied' : ''}`}
+                              aria-label={`نسخ كلمة مرور ${item.profile.rest_title}`}
+                              title={
+                                copiedKey === `pass:${item.profile.rest_id}`
+                                  ? 'تم نسخ كلمة المرور'
+                                  : 'نسخ كلمة المرور'
+                              }
+                              disabled={
+                                !!loadingPasswordIds[item.profile.rest_id]
+                              }
+                              onClick={() =>
+                                void copyPassword(item.profile.rest_id)
+                              }
+                            >
+                              {copiedKey === `pass:${item.profile.rest_id}` ? (
+                                <Check size={14} aria-hidden="true" />
+                              ) : (
+                                <Copy size={14} aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     <p>
                       <bdi>{item.owner?.phone}</bdi>
                     </p>
@@ -357,64 +564,187 @@ export function Restaurants({
               </button>
             )}
           </div>
+          {credentialError ? <Failure error={credentialError} /> : null}
           <ResourceState
             resource={resource}
             empty={!!resource.result && !resource.result.data.length}
-            skeleton={<TableSkeleton columns={6} />}
+            skeleton={<TableSkeleton columns={8} />}
           >
             <section className="panel">
               <div className="table-scroll">
-                <table>
+                <table className="restaurants-table">
                   <thead>
                     <tr>
-                      <th>رقم المطعم</th>
+                      <th>الرقم</th>
                       <th>المطعم</th>
                       <th>المالك</th>
+                      <th>البريد الإلكتروني</th>
+                      <th>كلمة المرور</th>
                       <th>حالة التفعيل</th>
                       <th>استقبال الطلبات</th>
                       <th>المراجعة</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {resource.result?.data.map((row) => (
-                      <tr
-                        key={row.profile.rest_id}
-                        data-selected={selected === row.profile.rest_id}
-                      >
-                        <td>
-                          <bdi>#{row.profile.rest_id}</bdi>
-                        </td>
-                        <td>
-                          <strong>{row.profile.rest_title}</strong>
-                        </td>
-                        <td>{row.owner?.full_name ?? 'غير متاح'}</td>
-                        <td>
-                          <span
-                            className={`status-pill activation-${row.profile.activation_status.toLowerCase()}`}
-                          >
-                            <i className="status-dot" aria-hidden="true" />
-                            {labels[row.profile.activation_status]}
-                          </span>
-                        </td>
-                        <td>
-                          <ActivityBadge
-                            active={row.profile.is_active}
-                            activeLabel="مفتوح"
-                            inactiveLabel="متوقف"
-                          />
-                        </td>
-                        <td>
-                          <button
-                            className="button compact"
-                            aria-expanded={selected === row.profile.rest_id}
-                            data-detail-record={row.profile.rest_id}
-                            onClick={() => setSelected(row.profile.rest_id)}
-                          >
-                            مراجعة المطعم
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {resource.result?.data.map((row) => {
+                      const restId = row.profile.rest_id;
+                      const isRevealed = Object.prototype.hasOwnProperty.call(
+                        revealedPasswords,
+                        restId,
+                      );
+                      const isPassLoading = !!loadingPasswordIds[restId];
+                      const isEmailCopied = copiedKey === `email:${restId}`;
+                      const isPassCopied = copiedKey === `pass:${restId}`;
+                      return (
+                        <tr key={restId} data-selected={selected === restId}>
+                          <td>
+                            <bdi>#{restId}</bdi>
+                          </td>
+                          <td>
+                            <strong>{row.profile.rest_title}</strong>
+                          </td>
+                          <td>{row.owner?.full_name ?? 'غير متاح'}</td>
+                          <td>
+                            {row.owner?.email ? (
+                              <div className="cred-email-cell">
+                                <bdi className="cred-email-text">
+                                  {row.owner.email}
+                                </bdi>
+                                <EmailVerification
+                                  verified={!!row.owner.email_verified_at}
+                                />
+                                <button
+                                  type="button"
+                                  className={`cred-icon-btn${isEmailCopied ? ' is-copied' : ''}`}
+                                  aria-label={`نسخ بريد ${row.profile.rest_title}`}
+                                  title={
+                                    isEmailCopied
+                                      ? 'تم نسخ البريد'
+                                      : 'نسخ البريد الإلكتروني'
+                                  }
+                                  onClick={() =>
+                                    void copyText(
+                                      `email:${restId}`,
+                                      row.owner!.email,
+                                    )
+                                  }
+                                >
+                                  {isEmailCopied ? (
+                                    <Check size={14} aria-hidden="true" />
+                                  ) : (
+                                    <Copy size={14} aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="cred-unavailable">غير متاح</span>
+                            )}
+                          </td>
+                          <td>
+                            {row.has_saved_password === false ? (
+                              <span className="cred-unavailable">
+                                غير محفوظة
+                              </span>
+                            ) : (
+                              <div className="cred-password-cell">
+                                <span
+                                  className={`cred-password-pill${isRevealed ? ' is-revealed' : ''}`}
+                                >
+                                  {isRevealed ? (
+                                    <bdi className="cred-secret">
+                                      {revealedPasswords[restId]}
+                                    </bdi>
+                                  ) : (
+                                    <span
+                                      className="cred-dots"
+                                      aria-label="كلمة المرور مخفية"
+                                    >
+                                      ••••••••
+                                    </span>
+                                  )}
+                                </span>
+                                <div className="cred-actions">
+                                  <button
+                                    type="button"
+                                    className={`cred-icon-btn${isRevealed ? ' is-revealed' : ''}`}
+                                    aria-label={
+                                      isRevealed
+                                        ? `إخفاء كلمة مرور ${row.profile.rest_title}`
+                                        : `إظهار كلمة مرور ${row.profile.rest_title}`
+                                    }
+                                    aria-pressed={isRevealed}
+                                    title={
+                                      isRevealed
+                                        ? 'إخفاء كلمة المرور'
+                                        : 'إظهار كلمة المرور'
+                                    }
+                                    disabled={isPassLoading}
+                                    onClick={() =>
+                                      void togglePasswordVisibility(restId)
+                                    }
+                                  >
+                                    {isPassLoading ? (
+                                      <Loader2
+                                        size={14}
+                                        className="cred-spin"
+                                        aria-hidden="true"
+                                      />
+                                    ) : isRevealed ? (
+                                      <EyeOff size={14} aria-hidden="true" />
+                                    ) : (
+                                      <Eye size={14} aria-hidden="true" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`cred-icon-btn${isPassCopied ? ' is-copied' : ''}`}
+                                    aria-label={`نسخ كلمة مرور ${row.profile.rest_title}`}
+                                    title={
+                                      isPassCopied
+                                        ? 'تم نسخ كلمة المرور'
+                                        : 'نسخ كلمة المرور'
+                                    }
+                                    disabled={isPassLoading}
+                                    onClick={() => void copyPassword(restId)}
+                                  >
+                                    {isPassCopied ? (
+                                      <Check size={14} aria-hidden="true" />
+                                    ) : (
+                                      <Copy size={14} aria-hidden="true" />
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`status-pill activation-${row.profile.activation_status.toLowerCase()}`}
+                            >
+                              <i className="status-dot" aria-hidden="true" />
+                              {labels[row.profile.activation_status]}
+                            </span>
+                          </td>
+                          <td>
+                            <ActivityBadge
+                              active={row.profile.is_active}
+                              activeLabel="مفتوح"
+                              inactiveLabel="متوقف"
+                            />
+                          </td>
+                          <td>
+                            <button
+                              className="button compact"
+                              aria-expanded={selected === restId}
+                              data-detail-record={restId}
+                              onClick={() => setSelected(restId)}
+                            >
+                              مراجعة المطعم
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

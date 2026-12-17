@@ -12,10 +12,19 @@ import {
 
 test('normalizeSupportPhone strips separators and converts Arabic/Persian digits', () => {
   assert.equal(normalizeSupportPhone(' +٢٠ ١٠٠-١٢٣ (٤٥٦٧) '), '+201001234567');
+  assert.equal(normalizeSupportPhone(' ٠١٠٠-١٢٣-٤٥٦٧ '), '01001234567');
   assert.equal(normalizeSupportPhone('۱۹۱۲۳'), '19123');
 });
 
-test('CreateSupportPhoneDto validates international E.164 numbers, hotlines, and nullable hours', async () => {
+test('CreateSupportPhoneDto validates local numbers without +, international numbers, hotlines, and nullable hours', async () => {
+  const local = plainToInstance(CreateSupportPhoneDto, {
+    label: 'خدمة العملاء',
+    phone_number: '0100-123-4567',
+    has_whatsapp: true,
+  });
+  assert.equal(local.phone_number, '01001234567');
+  assert.equal((await validate(local)).length, 0);
+
   const intl = plainToInstance(CreateSupportPhoneDto, {
     label: '  خدمة العملاء الرئيسية  ',
     phone_number: '+20 100-123-4567',
@@ -37,10 +46,16 @@ test('CreateSupportPhoneDto validates international E.164 numbers, hotlines, and
 
   const invalid = plainToInstance(CreateSupportPhoneDto, {
     label: 'أ',
-    phone_number: '01001234567',
+    phone_number: '123',
   });
   const errs = await validate(invalid);
   assert.equal(errs.length, 2);
+
+  const invalidChars = plainToInstance(CreateSupportPhoneDto, {
+    label: 'دعم',
+    phone_number: '010abc1234',
+  });
+  assert.equal((await validate(invalidChars)).length, 1);
 
   const update = plainToInstance(UpdateSupportPhoneDto, {
     working_hours: null,

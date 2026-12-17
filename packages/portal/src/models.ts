@@ -328,9 +328,12 @@ export const deliveryStatusCardTooltips: Record<OrderStatus, string> = {
   Accepted: 'وافق المطعم على الطلب وهو جاهز لإسناد سائق لبدء التوصيل.',
   Failed: 'تعذر إكمال التوصيل لعائق تشغيلي ويحتاج متابعة.',
 };
+export type OrderSortOption =
+  'newest' | 'oldest' | 'order_id_desc' | 'order_id_asc';
 export interface OrderSummary {
   order_id: string;
   rest_id: string;
+  rest_title?: string | null;
   company_id: string | null;
   driver_id: string | null;
   status: OrderStatus;
@@ -406,6 +409,12 @@ export interface RestaurantReview {
     is_active: boolean;
     activation_status: 'Pending' | 'Active' | 'Suspended';
   };
+  has_saved_password?: boolean;
+}
+export interface RestaurantPortalCredentials {
+  rest_id: string;
+  email: string | null;
+  password: string | null;
 }
 export type PolicyCategory = 'legal' | 'operational';
 export interface PolicySection {

@@ -1098,13 +1098,100 @@ tbody tr:last-child .badge[data-tooltip]:focus-visible::after {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   color: var(--brand-muted);
-  padding: 18px 0;
-  font-size: 15px;
+  background: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: 14px;
+  padding: 12px 18px;
+  margin-top: 14px;
+  font-size: 13px;
 }
-.pager > div {
+.pager-info {
+  font-weight: 500;
+}
+.pager-controls {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pager-btn {
+  border: 1px solid var(--brand-border);
+  background: var(--brand-surface);
+  color: var(--brand-text);
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease,
+    transform 120ms ease;
+}
+.pager-btn:hover:not(:disabled):not(.is-current) {
+  border-color: color-mix(in srgb, var(--brand-primary), transparent 45%);
+  background: color-mix(in srgb, var(--brand-primary), transparent 90%);
+  color: var(--brand-primary);
+  transform: translateY(-1px);
+}
+.pager-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+}
+.pager-btn:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+.pager-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.pager-btn.is-current {
+  background: var(--brand-primary);
+  color: #fff;
+  border-color: var(--brand-primary);
+  cursor: default;
+  box-shadow: 0 3px 10px
+    color-mix(in srgb, var(--brand-primary), transparent 72%);
+}
+.pager-ellipsis {
+  min-width: 24px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-muted);
+  font-weight: 600;
+  user-select: none;
+}
+@media (max-width: 680px) {
+  .pager {
+    padding: 12px 14px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .pager-info {
+    text-align: center;
+  }
+  .pager-controls {
+    justify-content: center;
+  }
+  .pager-btn {
+    min-width: 32px;
+    height: 32px;
+    font-size: 12.5px;
+  }
 }
 .list-toolbar {
   display: flex;

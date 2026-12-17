@@ -3,32 +3,20 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  Clock,
   Copy,
   Edit3,
-  Eye,
-  EyeOff,
   Headphones,
   MessageCircle,
-  Phone,
   Plus,
   Trash2,
   X,
 } from 'lucide-react';
 import { ApiError } from '@akeela/portal/api';
+import { translateFieldReason } from '@akeela/portal/error-messages';
 import type { SupportPhone } from '@akeela/portal/models';
-import {
-  Failure,
-  Field,
-  Loading,
-  Notice,
-  PageTitle,
-  dateTime,
-} from '@akeela/portal/ui';
+import { Failure, Field, Loading, Notice, PageTitle } from '@akeela/portal/ui';
 import { api } from '../lib/api';
 import './support-phones.css';
-
-type StatusFilter = 'all' | 'active' | 'inactive';
 
 function SupportModal({
   open,
@@ -97,7 +85,6 @@ export function SupportPhones() {
   const [loading, setLoading] = useState(() => !initialCached);
   const [loadError, setLoadError] = useState<unknown>(null);
 
-  const [filter, setFilter] = useState<StatusFilter>('all');
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -110,8 +97,6 @@ export function SupportPhones() {
   const [label, setLabel] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [hasWhatsapp, setHasWhatsapp] = useState(false);
-  const [workingHours, setWorkingHours] = useState('');
-  const [isActive, setIsActive] = useState(true);
   const [formError, setFormError] = useState<unknown>(null);
 
   // Delete confirmation modal state
@@ -137,19 +122,10 @@ export function SupportPhones() {
   const counts = useMemo(
     () => ({
       all: phones.length,
-      active: phones.filter((item) => item.is_active).length,
-      inactive: phones.filter((item) => !item.is_active).length,
-      whatsapp: phones.filter((item) => item.is_active && item.has_whatsapp)
-        .length,
+      whatsapp: phones.filter((item) => item.has_whatsapp).length,
     }),
     [phones],
   );
-
-  const visiblePhones = useMemo(() => {
-    if (filter === 'active') return phones.filter((item) => item.is_active);
-    if (filter === 'inactive') return phones.filter((item) => !item.is_active);
-    return phones;
-  }, [phones, filter]);
 
   const copyNumber = async (item: SupportPhone) => {
     try {
@@ -167,8 +143,6 @@ export function SupportPhones() {
     setLabel('');
     setPhoneNumber('');
     setHasWhatsapp(false);
-    setWorkingHours('');
-    setIsActive(true);
     setFormError(null);
     setFormModal({ mode: 'create' });
   };
@@ -177,8 +151,6 @@ export function SupportPhones() {
     setLabel(item.label);
     setPhoneNumber(item.phone_number);
     setHasWhatsapp(item.has_whatsapp);
-    setWorkingHours(item.working_hours ?? '');
-    setIsActive(item.is_active);
     setFormError(null);
     setFormModal({ mode: 'edit', phone: item });
   };
@@ -190,20 +162,20 @@ export function SupportPhones() {
     setFormError(null);
     setActionError(null);
     try {
-      const trimmedHours = workingHours.trim();
       const payload = {
         label: label.trim(),
         phone_number: phoneNumber.trim(),
         has_whatsapp: hasWhatsapp,
-        working_hours: trimmedHours ? trimmedHours : null,
-        is_active: isActive,
+        is_active: true,
       };
       if (formModal.mode === 'create') {
         const res = await api.request<SupportPhone>('/admin/support/phones', {
           method: 'POST',
           body: payload,
         });
-        setNotice(`تمت إضافة رقم خدمة العملاء «${res.data.label}» بنجاح.`);
+        setNotice(
+          `تمت إضافة «${res.data.label}» بنجاح — تظهر الأرقام المضافة بشكل فوري في التطبيق للعملاء.`,
+        );
       } else {
         const res = await api.request<SupportPhone>(
           `/admin/support/phones/${formModal.phone.phone_id}`,
@@ -212,7 +184,9 @@ export function SupportPhones() {
             body: payload,
           },
         );
-        setNotice(`تم تحديث رقم «${res.data.label}» بنجاح.`);
+        setNotice(
+          `تم تحديث «${res.data.label}» بنجاح — تظهر التعديلات بشكل فوري في التطبيق للعملاء.`,
+        );
       }
       setFormModal(null);
       await loadPhones();
@@ -223,33 +197,8 @@ export function SupportPhones() {
     }
   };
 
-  const toggleActive = async (item: SupportPhone) => {
-    if (busy) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      const res = await api.request<SupportPhone>(
-        `/admin/support/phones/${item.phone_id}`,
-        {
-          method: 'PATCH',
-          body: { is_active: !item.is_active },
-        },
-      );
-      setNotice(
-        res.data.is_active
-          ? `تم تفعيل وإظهار «${res.data.label}» للعملاء.`
-          : `تم إخفاء «${res.data.label}» مؤقتًا عن العملاء.`,
-      );
-      await loadPhones();
-    } catch (error) {
-      setActionError(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const movePhone = async (item: SupportPhone, direction: -1 | 1) => {
-    if (busy || filter !== 'all') return;
+    if (busy) return;
     const targetOrder = item.display_order + direction;
     if (targetOrder < 1 || targetOrder > phones.length) return;
     setBusy(true);
@@ -262,7 +211,9 @@ export function SupportPhones() {
           body: { display_order: targetOrder },
         },
       );
-      setNotice('تم تحديث ترتيب أرقام خدمة العملاء.');
+      setNotice(
+        'تم تحديث ترتيب أرقام خدمة العملاء ويظهر الترتيب الجديد فورًا في التطبيق.',
+      );
       await loadPhones();
     } catch (error) {
       setActionError(error);
@@ -279,7 +230,9 @@ export function SupportPhones() {
       await api.request(`/admin/support/phones/${deleteTarget.phone_id}`, {
         method: 'DELETE',
       });
-      setNotice(`تم حذف رقم خدمة العملاء «${deleteTarget.label}».`);
+      setNotice(
+        `تم حذف «${deleteTarget.label}» ولن يظهر بعد ذلك للعملاء في التطبيق.`,
+      );
       setDeleteTarget(null);
       await loadPhones();
     } catch (error) {
@@ -290,8 +243,8 @@ export function SupportPhones() {
     }
   };
 
-  const isInternationalInput = phoneNumber.trim().startsWith('+');
   const formFieldErrors = formError instanceof ApiError ? formError.fields : {};
+  const whatsappFieldError = formFieldErrors?.has_whatsapp?.[0];
 
   return (
     <div className="support-page">
@@ -310,7 +263,9 @@ export function SupportPhones() {
         }
       />
 
-      {notice && <Notice>{notice}</Notice>}
+      <Notice>
+        {notice || 'تظهر الأرقام المضافة بشكل فوري في التطبيق للعملاء.'}
+      </Notice>
       {actionError ? <Failure error={actionError} /> : null}
 
       <section
@@ -328,15 +283,6 @@ export function SupportPhones() {
         </div>
         <div className="support-stat-card">
           <div className="support-stat-info">
-            <span className="support-stat-label">المفعّلة في التطبيق</span>
-            <span className="support-stat-value">{counts.active}</span>
-          </div>
-          <span className="support-stat-icon" aria-hidden="true">
-            <Phone size={20} />
-          </span>
-        </div>
-        <div className="support-stat-card">
-          <div className="support-stat-info">
             <span className="support-stat-label">تدعم واتساب</span>
             <span className="support-stat-value">{counts.whatsapp}</span>
           </div>
@@ -346,74 +292,33 @@ export function SupportPhones() {
         </div>
       </section>
 
-      <div className="support-toolbar">
-        <div
-          className="support-filter-group"
-          role="group"
-          aria-label="تصفية أرقام خدمة العملاء"
-        >
-          {(
-            [
-              ['all', 'الكل', counts.all],
-              ['active', 'المفعّلة', counts.active],
-              ['inactive', 'المخفية', counts.inactive],
-            ] as const
-          ).map(([key, text, count]) => (
-            <button
-              key={key}
-              type="button"
-              className="support-filter-btn"
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              <span>{text}</span>
-              <span className="support-filter-count">{count}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
       {loading && !phones.length ? (
         <Loading />
       ) : loadError ? (
         <Failure error={loadError} retry={() => void loadPhones()} />
-      ) : !visiblePhones.length ? (
+      ) : !phones.length ? (
         <div className="support-empty">
           <Headphones size={30} aria-hidden="true" />
-          <h3>
-            {phones.length
-              ? 'لا توجد أرقام ضمن هذا الفلتر'
-              : 'لم تُضَف أرقام خدمة عملاء بعد'}
-          </h3>
+          <h3>لم تُضَف أرقام خدمة عملاء بعد</h3>
           <p>
-            {phones.length
-              ? 'جرّب اختيار «الكل» لعرض جميع أرقام خدمة العملاء المسجّلة.'
-              : 'أضف أول رقم دعم هاتفي أو واتساب ليظهر تلقائيًا في تطبيق الموبايل تحت قسم التواصل مع خدمة العملاء.'}
+            أضف أول رقم دعم هاتفي أو واتساب ليظهر تلقائيًا في تطبيق الموبايل تحت
+            قسم التواصل مع خدمة العملاء.
           </p>
-          {!phones.length && (
-            <button
-              type="button"
-              className="support-btn primary"
-              onClick={openCreate}
-            >
-              <Plus size={16} aria-hidden="true" />
-              إضافة أول رقم
-            </button>
-          )}
+          <button
+            type="button"
+            className="support-btn primary"
+            onClick={openCreate}
+          >
+            <Plus size={16} aria-hidden="true" />
+            إضافة أول رقم
+          </button>
         </div>
       ) : (
         <div className="support-list">
-          {visiblePhones.map((item) => {
-            const globalIndex = phones.findIndex(
-              (p) => p.phone_id === item.phone_id,
-            );
+          {phones.map((item, index) => {
             const isCopied = copiedId === item.phone_id;
             return (
-              <article
-                className="support-phone-card"
-                key={item.phone_id}
-                data-active={item.is_active}
-              >
+              <article className="support-phone-card" key={item.phone_id}>
                 <div className="support-phone-top">
                   <div className="support-phone-main">
                     <span className="support-order-badge">
@@ -422,11 +327,6 @@ export function SupportPhones() {
                     <div className="support-phone-info">
                       <div className="support-phone-title-row">
                         <h3 className="support-phone-label">{item.label}</h3>
-                        <span
-                          className={`support-pill ${item.is_active ? 'active' : 'inactive'}`}
-                        >
-                          {item.is_active ? 'مفعّل' : 'مخفي'}
-                        </span>
                         {item.has_whatsapp && (
                           <span className="support-pill whatsapp">
                             <MessageCircle size={12} aria-hidden="true" />
@@ -453,16 +353,6 @@ export function SupportPhones() {
                           )}
                         </button>
                       </div>
-
-                      <div className="support-meta-row">
-                        {item.working_hours && (
-                          <span className="support-meta-chip">
-                            <Clock size={13} aria-hidden="true" />
-                            {item.working_hours}
-                          </span>
-                        )}
-                        <span>آخر تحديث: {dateTime(item.updated_at)}</span>
-                      </div>
                     </div>
                   </div>
 
@@ -471,12 +361,8 @@ export function SupportPhones() {
                       type="button"
                       className="support-icon-btn"
                       aria-label={`تحريك ${item.label} لأعلى`}
-                      title={
-                        filter !== 'all'
-                          ? 'إعادة الترتيب متاحة عند عرض «الكل»'
-                          : 'تحريك لأعلى'
-                      }
-                      disabled={busy || filter !== 'all' || globalIndex <= 0}
+                      title="تحريك لأعلى"
+                      disabled={busy || index <= 0}
                       onClick={() => void movePhone(item, -1)}
                     >
                       <ArrowUp size={14} aria-hidden="true" />
@@ -485,38 +371,11 @@ export function SupportPhones() {
                       type="button"
                       className="support-icon-btn"
                       aria-label={`تحريك ${item.label} لأسفل`}
-                      title={
-                        filter !== 'all'
-                          ? 'إعادة الترتيب متاحة عند عرض «الكل»'
-                          : 'تحريك لأسفل'
-                      }
-                      disabled={
-                        busy ||
-                        filter !== 'all' ||
-                        globalIndex === -1 ||
-                        globalIndex >= phones.length - 1
-                      }
+                      title="تحريك لأسفل"
+                      disabled={busy || index >= phones.length - 1}
                       onClick={() => void movePhone(item, 1)}
                     >
                       <ArrowDown size={14} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="support-btn"
-                      disabled={busy}
-                      onClick={() => void toggleActive(item)}
-                    >
-                      {item.is_active ? (
-                        <>
-                          <EyeOff size={14} aria-hidden="true" />
-                          إخفاء
-                        </>
-                      ) : (
-                        <>
-                          <Eye size={14} aria-hidden="true" />
-                          تفعيل
-                        </>
-                      )}
                     </button>
                     <button
                       type="button"
@@ -586,51 +445,31 @@ export function SupportPhones() {
               dir="ltr"
               required
               maxLength={32}
-              placeholder="+201001234567 أو 19123"
+              placeholder="مثال: 01001234567 أو 19123"
               value={phoneNumber}
-              onChange={(e) => {
-                const next = e.target.value;
-                setPhoneNumber(next);
-                if (!next.trim().startsWith('+') && hasWhatsapp) {
-                  setHasWhatsapp(false);
-                }
-              }}
+              onChange={(e) => setPhoneNumber(e.target.value)}
             />
           </Field>
           <p className="support-hint">
-            يدعم الأرقام الدولية بصيغة <code>+2010…</code> أو الخطوط الساخنة من
-            4 إلى 6 أرقام (مثل <code>19123</code>).
+            أدخل الرقم مباشرة بدون الحاجة لعلامة <code>+</code> (مثل{' '}
+            <code>01001234567</code> أو <code>19123</code>)، ويمكن استخدام رمز
+            الدولة بـ <code>+</code> عند الحاجة.
           </p>
-          <Field
-            label="ساعات العمل (اختياري)"
-            name="working_hours"
-            errors={formFieldErrors}
-          >
-            <input
-              type="text"
-              maxLength={120}
-              placeholder="مثال: يوميًا من 9:00 صباحًا حتى 2:00 صباحًا"
-              value={workingHours}
-              onChange={(e) => setWorkingHours(e.target.value)}
-            />
-          </Field>
-          <label className="support-checkbox-row">
-            <input
-              type="checkbox"
-              checked={hasWhatsapp}
-              disabled={!isInternationalInput}
-              onChange={(e) => setHasWhatsapp(e.target.checked)}
-            />
-            يدعم التواصل عبر واتساب (يتطلب رقمًا دوليًا يبدأ بـ +)
-          </label>
-          <label className="support-checkbox-row">
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
-            />
-            إظهار الرقم للعملاء في التطبيق فورًا
-          </label>
+          <div className="support-checkbox-group">
+            <label className="support-checkbox-row">
+              <input
+                type="checkbox"
+                checked={hasWhatsapp}
+                onChange={(e) => setHasWhatsapp(e.target.checked)}
+              />
+              يدعم التواصل عبر واتساب
+            </label>
+            {whatsappFieldError && (
+              <p className="support-field-error" role="alert">
+                {translateFieldReason('has_whatsapp', whatsappFieldError)}
+              </p>
+            )}
+          </div>
           <div className="support-modal-footer">
             <button
               type="button"

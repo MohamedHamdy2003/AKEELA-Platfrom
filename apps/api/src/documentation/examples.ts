@@ -317,6 +317,7 @@ export const responseExamples: Record<string, unknown> = {
   OrderSummary: {
     order_id: '80',
     rest_id: '10',
+    rest_title: 'AKEELA Kitchen',
     status: 'Pending',
     company_id: null,
     driver_id: null,
@@ -774,6 +775,12 @@ export const responseExamples: Record<string, unknown> = {
       user_id: '10',
       profile_role: 'Restaurant',
     },
+    has_saved_password: true,
+  },
+  RestaurantPortalCredentials: {
+    rest_id: '10',
+    email: 'owner@example.com',
+    password: 'ExamplePassword!2026',
   },
   RestaurantDashboard: {
     rest_id: '10',

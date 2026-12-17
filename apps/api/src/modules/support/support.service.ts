@@ -6,9 +6,9 @@ import { UsersService } from '../users/users.service';
 import { SupportPhone } from './entities/support-phone.entity';
 import {
   CreateSupportPhoneDto,
-  E164_PHONE_PATTERN,
   ListAdminSupportPhonesQuery,
   UpdateSupportPhoneDto,
+  WHATSAPP_PHONE_PATTERN,
 } from './support.dto';
 
 export interface SupportPhoneView {
@@ -57,15 +57,13 @@ export class SupportService {
     phoneNumber: string,
     hasWhatsapp: boolean,
   ): void {
-    if (hasWhatsapp && !E164_PHONE_PATTERN.test(phoneNumber)) {
+    if (hasWhatsapp && !WHATSAPP_PHONE_PATTERN.test(phoneNumber)) {
       throw new ApiError(
         422,
         'VALIDATION_ERROR',
-        'WhatsApp requires an international phone number starting with +.',
+        'WhatsApp requires a phone number of 8 to 15 digits.',
         {
-          has_whatsapp: [
-            'WhatsApp requires an international phone number starting with +.',
-          ],
+          has_whatsapp: ['WhatsApp requires a phone number of 8 to 15 digits.'],
         },
       );
     }

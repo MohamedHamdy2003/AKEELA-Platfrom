@@ -45,11 +45,12 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 
 ## 02. Restaurant Review
 
-| Method | API                                       | Screen action                                                 |
-| ------ | ----------------------------------------- | ------------------------------------------------------------- |
-| GET    | `/admin/restaurants`                      | List owner/profile review rows; optional `activation_status`. |
-| GET    | `/admin/users/{user_id}`                  | Read the owner's full account/profile when needed.            |
-| PATCH  | `/admin/restaurants/{rest_id}/activation` | Send `{activation_status: "Active"}` or `"Suspended"`.        |
+| Method | API                                       | Screen action                                                                                   |
+| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| GET    | `/admin/restaurants`                      | List owner/profile review rows; optional `activation_status` and `search`.                      |
+| GET    | `/admin/restaurants/{rest_id}/password`   | Reveal AES-256-GCM encrypted portal password on demand (Admin only, `Cache-Control: no-store`). |
+| GET    | `/admin/users/{user_id}`                  | Read the owner's full account/profile when needed.                                              |
+| PATCH  | `/admin/restaurants/{rest_id}/activation` | Send `{activation_status: "Active"}` or `"Suspended"`.                                          |
 
 - Review restaurant identity, description/image, pickup address/coordinates, opening hours, owner contacts, email verification and activation.
 - Use `rest_id` for activation and `user_id` for account activity. They are different identifiers.
@@ -67,7 +68,7 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 | PATCH  | `/admin/users/{user_id}/activity` | Enable/disable an allowed login account using `{is_active}`.     |
 | POST   | `/admin/users`                    | Create a Delivery_Company account/profile.                       |
 
-- List all four roles. Show full name, email, phone, role, account activity, verification and profile data returned by the API.
+- The Users screen filters strictly to `role=Customer` accounts (since Restaurants and Delivery Companies have dedicated screens, and Admin has its own Account screen). The Companies screen lists `role=Delivery_Company` accounts. Show full name, email, phone, account activity, verification and profile data returned by the API.
 - Activity changes are available for Customer/Restaurant accounts. Do not offer disabling the only Admin or a Delivery_Company account; both are rejected in this version.
 - New company account: `full_name`, `email`, `password`, `phone`, fixed `role: "Delivery_Company"`.
 - Nested company `profile`: `company_name`, `company_phone`, `company_address`; optional `company_email`; service must remain active. Account email/phone and company contact email/phone are separate fields.
@@ -82,7 +83,7 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 
 | Method | API                             | Screen action                                                                                                                                                            |
 | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/admin/orders`                 | List all orders with pagination and optional `status`, `date_from`, `date_to`.                                                                                           |
+| GET    | `/admin/orders`                 | List all orders with pagination and optional `order_id` search, `sort` (`newest`, `oldest`, `order_id_desc`, `order_id_asc`), `status`, `date_from`, `date_to`.          |
 | GET    | `/admin/orders/counts`          | Fetch order counts grouped by status for the dashboard metrics strip.                                                                                                    |
 | GET    | `/admin/analytics`              | Fetch executive KPIs, daily trends, peak hours, restaurant/item rankings, operational alerts and platform totals for a Cairo range (`today`, `7d`, `30d`, `90d`, `all`). |
 | GET    | `/admin/orders/{order_id}`      | Read saved order details for support.                                                                                                                                    |
@@ -118,21 +119,12 @@ API paths omit `/api/v1`. Use a configured full API base URL; the production API
 
 ## 06. Customer Support Phones
 
-| Method | API                                | Screen action                                                                                     |
-| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| GET    | `/admin/support/phones`            | List all customer support phone numbers (active and hidden).                                      |
-| POST   | `/admin/support/phones`            | Add a new support number (`label`, `phone_number`, `has_whatsapp`, `working_hours`, `is_active`). |
-| PATCH  | `/admin/support/phones/{phone_id}` | Edit details, reorder display order, or toggle customer visibility.                               |
-| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently.                                                        |
-
-## 06. Customer Support Phones
-
-| Method | API                                | Screen action                                                                                     |
-| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| GET    | `/admin/support/phones`            | List all customer support phone numbers (active and hidden).                                      |
-| POST   | `/admin/support/phones`            | Add a new support number (`label`, `phone_number`, `has_whatsapp`, `working_hours`, `is_active`). |
-| PATCH  | `/admin/support/phones/{phone_id}` | Edit details, reorder display order, or toggle customer visibility.                               |
-| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently.                                                        |
+| Method | API                                | Screen action                                                                         |
+| ------ | ---------------------------------- | ------------------------------------------------------------------------------------- |
+| GET    | `/admin/support/phones`            | List all customer support phone numbers.                                              |
+| POST   | `/admin/support/phones`            | Add a new support number (`label`, `phone_number` with optional `+`, `has_whatsapp`). |
+| PATCH  | `/admin/support/phones/{phone_id}` | Edit label, phone number, WhatsApp flag, or reorder display order.                    |
+| DELETE | `/admin/support/phones/{phone_id}` | Delete a support phone number permanently.                                            |
 
 ## UI and Integration Rules
 
