@@ -27,6 +27,40 @@ export function errorMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : 'تعذّر إتمام العملية.';
 }
+const DEFAULT_TIMEOUT_MS = 15_000;
+const REFRESH_TIMEOUT_MS = 12_000;
+const UPLOAD_TIMEOUT_MS = 30_000;
+const TRANSIENT_RETRY_DELAY_MS = 350;
+
+function isTransientHttpStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(createAbortError());
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export class ApiClient {
   private base: string;
   private transport: typeof fetch;
@@ -192,6 +226,7 @@ export class ApiClient {
           method: 'POST',
           body: { refresh_token: refreshToken },
           public: true,
+          timeoutMs: REFRESH_TIMEOUT_MS,
         });
         if (
           generation !== this.generation ||
@@ -223,20 +258,66 @@ export class ApiClient {
       public?: boolean;
       noCache?: boolean;
       signal?: AbortSignal;
+      timeoutMs?: number;
+      retryTransient?: boolean;
     } = {},
     retry = true,
+    transientRetriesLeft?: number,
   ): Promise<Envelope<T>> {
     const requestGeneration = this.generation;
+    const method = (options.method ?? 'GET').toUpperCase();
+    const canRetryTransient =
+      method === 'GET' && options.retryTransient !== false;
+    const remainingTransient =
+      transientRetriesLeft ?? (canRetryTransient ? 1 : 0);
+
+    if (options.signal?.aborted) {
+      throw createAbortError();
+    }
+
+    if (!options.public && retry && this.tokens) {
+      const exp = decodeJwtExpiryMs(this.tokens.access_token);
+      if (exp !== null && exp <= Date.now() + 5_000) {
+        await this.refresh();
+        if (options.signal?.aborted) throw createAbortError();
+        if (requestGeneration !== this.generation) {
+          throw new ApiError(401, 'UNAUTHENTICATED', 'انتهت الجلسة.');
+        }
+      }
+    }
+
     const access = this.tokens?.access_token;
     const headers: Record<string, string> = {};
     const multipart = options.body instanceof FormData;
     if (options.body !== undefined && !multipart)
       headers['Content-Type'] = 'application/json';
     if (!options.public && access) headers.Authorization = `Bearer ${access}`;
+
+    const timeoutMs =
+      options.timeoutMs ?? (multipart ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => timeoutController.abort();
+    if (options.signal) {
+      if (options.signal.aborted) {
+        timeoutController.abort();
+      } else {
+        options.signal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+    const timeoutTimer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            timeoutController.abort();
+          }, timeoutMs)
+        : null;
+
     let response: Response;
+    let data: Envelope<T> | null;
     try {
       response = await this.transport(this.base + path, {
-        method: options.method ?? 'GET',
+        method,
         headers,
         body:
           options.body === undefined
@@ -244,21 +325,48 @@ export class ApiClient {
             : multipart
               ? (options.body as FormData)
               : JSON.stringify(options.body),
-        signal: options.signal,
+        signal: timeoutController.signal,
         credentials: 'omit',
         cache: 'no-store',
       });
+      data = (await response.json().catch(() => null)) as Envelope<T> | null;
     } catch (error) {
-      if (options.signal?.aborted) throw error;
+      if (options.signal?.aborted && !timedOut) throw error;
+      if (remainingTransient > 0 && requestGeneration === this.generation) {
+        await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, options.signal);
+        if (requestGeneration === this.generation && !options.signal?.aborted) {
+          return this.request<T>(path, options, retry, remainingTransient - 1);
+        }
+      }
+      if (timedOut) {
+        throw new ApiError(
+          408,
+          'REQUEST_TIMEOUT',
+          formatApiErrorMessage('REQUEST_TIMEOUT', 'Request timed out'),
+        );
+      }
       throw new ApiError(
         0,
         'NETWORK',
         formatApiErrorMessage('NETWORK', 'Network error'),
       );
+    } finally {
+      if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+      options.signal?.removeEventListener('abort', onCallerAbort);
     }
-    const data = (await response
-      .json()
-      .catch(() => null)) as Envelope<T> | null;
+
+    if (
+      isTransientHttpStatus(response.status) &&
+      remainingTransient > 0 &&
+      requestGeneration === this.generation &&
+      !options.signal?.aborted
+    ) {
+      await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, options.signal);
+      if (requestGeneration === this.generation && !options.signal?.aborted) {
+        return this.request<T>(path, options, retry, remainingTransient - 1);
+      }
+    }
+
     const code =
       data?.error?.code ??
       (response.status === 401 ? 'UNAUTHENTICATED' : 'HTTP_ERROR');
@@ -273,9 +381,10 @@ export class ApiClient {
       requestGeneration === this.generation
     ) {
       if (this.tokens.access_token === access) await this.refresh();
+      if (options.signal?.aborted) throw createAbortError();
       if (requestGeneration !== this.generation)
         throw new ApiError(401, 'UNAUTHENTICATED', 'انتهت الجلسة.');
-      return this.request<T>(path, options, false);
+      return this.request<T>(path, options, false, remainingTransient);
     }
     if (!response.ok || !data?.success) {
       if (
@@ -293,7 +402,6 @@ export class ApiClient {
         Number(response.headers.get('Retry-After')) || 0,
       );
     }
-    const method = (options.method ?? 'GET').toUpperCase();
     const cacheControl =
       response.headers?.get?.('cache-control')?.toLowerCase() ?? '';
     if (method === 'GET') {

@@ -1,5 +1,6 @@
 import { navigation } from './lib/navigation';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { lazyWithRetry, prefetchModule } from '@akeela/portal/chunk-recovery';
 import type { User } from '@akeela/portal/models';
 import type { RealtimeStatus } from '@akeela/portal/realtime';
 import { ArabicDateFields } from '@akeela/portal/arabic-date-fields';
@@ -25,17 +26,20 @@ const loadUsersModule = () => import('./features/users');
 const loadPolicies = () =>
   import('./features/policies').then((m) => ({ default: m.Policies }));
 
-const Restaurants = lazy(loadRestaurants);
-const Users = lazy(() => loadUsersModule().then((m) => ({ default: m.Users })));
-const Companies = lazy(() =>
+const Restaurants = lazyWithRetry(loadRestaurants);
+const Users = lazyWithRetry(() =>
+  loadUsersModule().then((m) => ({ default: m.Users })),
+);
+const Companies = lazyWithRetry(() =>
   loadUsersModule().then((m) => ({ default: m.Companies })),
 );
-const Policies = lazy(loadPolicies);
+const Policies = lazyWithRetry(loadPolicies);
 
 function prefetchAdminRoute(key: string) {
-  if (key === 'restaurants') void loadRestaurants();
-  else if (key === 'users' || key === 'companies') void loadUsersModule();
-  else if (key === 'policies') void loadPolicies();
+  if (key === 'restaurants') prefetchModule(loadRestaurants);
+  else if (key === 'users' || key === 'companies')
+    prefetchModule(loadUsersModule);
+  else if (key === 'policies') prefetchModule(loadPolicies);
 }
 const currentRoute = () => {
   if (typeof window === 'undefined') return 'home';
@@ -130,9 +134,9 @@ function AdminWorkspace() {
       cancelIdleCallback?: (id: number) => void;
     };
     const prefetch = () => {
-      void loadRestaurants();
-      void loadUsersModule();
-      void loadPolicies();
+      prefetchModule(loadRestaurants);
+      prefetchModule(loadUsersModule);
+      prefetchModule(loadPolicies);
     };
     if (typeof win.requestIdleCallback === 'function') {
       const id = win.requestIdleCallback(prefetch, { timeout: 2500 });
@@ -215,58 +219,60 @@ function AdminWorkspace() {
           forceLocalLogout();
         }}
       >
-        <Suspense fallback={<Loading />}>
-          {route === 'home' && (
-            <Home revision={analyticsRevision} navigate={navigate} />
-          )}
-          {route === 'restaurants' && (
-            <Restaurants
-              revision={revision}
-              analyticsRevision={analyticsRevision}
-              initialStatus={restaurantsStatus}
-              onInitialStatusConsumed={() => setRestaurantsStatus('')}
-            />
-          )}
-          {route === 'users' && (
-            <>
-              <PageTitle
-                title="المستخدمون"
-                description="حسابات العملاء وحالة النشاط."
+        <ErrorBoundary theme="admin" resetKey={route}>
+          <Suspense fallback={<Loading />}>
+            {route === 'home' && (
+              <Home revision={analyticsRevision} navigate={navigate} />
+            )}
+            {route === 'restaurants' && (
+              <Restaurants
+                revision={revision}
+                analyticsRevision={analyticsRevision}
+                initialStatus={restaurantsStatus}
+                onInitialStatusConsumed={() => setRestaurantsStatus('')}
               />
-              <Users />
-            </>
-          )}
-          {route === 'companies' && <Companies />}
-          {route === 'orders' && (
-            <OrdersBoard
-              api={api}
-              prefix="/admin"
-              revision={revision}
-              initialStatus={ordersStatus}
-              onInitialStatusConsumed={() => setOrdersStatus('')}
-              dateFields={(value, change) => (
-                <ArabicDateFields value={value} change={change} />
-              )}
-              actions={(order, refresh) => (
-                <AdminActions order={order} refresh={refresh} />
-              )}
-            />
-          )}
-          {route === 'policies' && <Policies />}
-          {route === 'support' && <SupportPhones />}
-          {route === 'account' && (
-            <AccountScreen
-              api={api}
-              user={user}
-              updated={setUser}
-              onPasswordChanged={() =>
-                setAuthNotice(
-                  'تم تغيير كلمة المرور بنجاح. سجّل الدخول بكلمة المرور الجديدة.',
-                )
-              }
-            />
-          )}
-        </Suspense>
+            )}
+            {route === 'users' && (
+              <>
+                <PageTitle
+                  title="المستخدمون"
+                  description="حسابات العملاء وحالة النشاط."
+                />
+                <Users />
+              </>
+            )}
+            {route === 'companies' && <Companies />}
+            {route === 'orders' && (
+              <OrdersBoard
+                api={api}
+                prefix="/admin"
+                revision={revision}
+                initialStatus={ordersStatus}
+                onInitialStatusConsumed={() => setOrdersStatus('')}
+                dateFields={(value, change) => (
+                  <ArabicDateFields value={value} change={change} />
+                )}
+                actions={(order, refresh) => (
+                  <AdminActions order={order} refresh={refresh} />
+                )}
+              />
+            )}
+            {route === 'policies' && <Policies />}
+            {route === 'support' && <SupportPhones />}
+            {route === 'account' && (
+              <AccountScreen
+                api={api}
+                user={user}
+                updated={setUser}
+                onPasswordChanged={() =>
+                  setAuthNotice(
+                    'تم تغيير كلمة المرور بنجاح. سجّل الدخول بكلمة المرور الجديدة.',
+                  )
+                }
+              />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       </Shell>
     </ArabicFields>
   );

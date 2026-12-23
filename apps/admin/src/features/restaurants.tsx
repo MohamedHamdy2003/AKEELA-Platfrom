@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { lazyWithRetry } from '@akeela/portal/chunk-recovery';
 import {
   Check,
   CheckCircle2,
@@ -40,7 +41,7 @@ const loadRestaurantWorkspace = () =>
   import('./restaurant-workspace').then((m) => ({
     default: m.RestaurantWorkspace,
   }));
-const RestaurantWorkspace = lazy(loadRestaurantWorkspace);
+const RestaurantWorkspace = lazyWithRetry(loadRestaurantWorkspace);
 
 export function Restaurants({
   revision = 0,
