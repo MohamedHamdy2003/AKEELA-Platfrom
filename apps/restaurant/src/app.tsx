@@ -2,13 +2,18 @@ import { LogoutConfirmation } from '@akeela/portal/logout-confirmation';
 import {
   Component,
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
+import {
+  isChunkLoadError,
+  lazyWithRetry,
+  prefetchModule,
+  reloadOnceForChunkError,
+} from '@akeela/portal/chunk-recovery';
 import {
   BarChart3,
   BellRing,
@@ -47,7 +52,7 @@ import { ArabicFields } from '@akeela/portal/arabic-fields';
 
 const loadCatalog = () =>
   import('./features/catalog').then((m) => ({ default: m.Catalog }));
-const Catalog = lazy(loadCatalog);
+const Catalog = lazyWithRetry(loadCatalog);
 const CATALOG_ROUTES = new Set(['categories', 'products', 'addons', 'offers']);
 
 const navigation = [
@@ -76,23 +81,46 @@ function currentRoute() {
   return navigation.some((item) => item.key === key) ? key : 'analytics';
 }
 class ErrorBoundary extends Component<
-  { children: ReactNode },
+  { children: ReactNode; resetKey?: string | number },
   { failed: boolean }
 > {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  componentDidCatch(error: unknown) {
+    if (isChunkLoadError(error)) {
+      reloadOnceForChunkError();
+    }
+  }
+  componentDidUpdate(prevProps: {
+    children: ReactNode;
+    resetKey?: string | number;
+  }) {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
+  }
   render() {
     return this.state.failed ? (
       <main className="state">
         <h1>تعذّر عرض الصفحة.</h1>
-        <button
-          className="button primary"
-          onClick={() => window.location.reload()}
-        >
-          إعادة تحميل التطبيق
-        </button>
+        <div className="actions">
+          <button
+            className="button primary"
+            type="button"
+            onClick={() => window.location.reload()}
+          >
+            إعادة تحميل التطبيق
+          </button>
+          <button
+            className="button"
+            type="button"
+            onClick={() => this.setState({ failed: false })}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
       </main>
     ) : (
       this.props.children
@@ -338,7 +366,7 @@ function Workspace() {
       cancelIdleCallback?: (id: number) => void;
     };
     const prefetch = () => {
-      void loadCatalog();
+      prefetchModule(loadCatalog);
     };
     if (typeof win.requestIdleCallback === 'function') {
       const id = win.requestIdleCallback(prefetch, { timeout: 2500 });
@@ -574,12 +602,12 @@ function Workspace() {
               onClick={() => navigate(item.key)}
               onMouseEnter={
                 CATALOG_ROUTES.has(item.key)
-                  ? () => void loadCatalog()
+                  ? () => prefetchModule(loadCatalog)
                   : undefined
               }
               onFocus={
                 CATALOG_ROUTES.has(item.key)
-                  ? () => void loadCatalog()
+                  ? () => prefetchModule(loadCatalog)
                   : undefined
               }
             >
@@ -679,7 +707,9 @@ function Workspace() {
         </header>
         {!!error && dashboard && <Notice error={error} />}
         <div className="workspace-body" key={route} data-route={route}>
-          <Suspense fallback={<Loading />}>{body}</Suspense>
+          <ErrorBoundary resetKey={route}>
+            <Suspense fallback={<Loading />}>{body}</Suspense>
+          </ErrorBoundary>
         </div>
         {dashboard && !dashboard.can_manage && (
           <div className="status-refresh">
