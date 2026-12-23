@@ -142,3 +142,47 @@ test('wrong current password on PATCH /me/password keeps session active without 
   assert.deepEqual(calls, ['/api/v1/me/password']);
   assert.equal(ended, 0);
 });
+
+test('GET requests auto-retry once on transient failure and honor timeoutMs without retrying mutations', async () => {
+  let getCalls = 0;
+  let postCalls = 0;
+  const client = new ApiClient('/api/v1', async (_url, init) => {
+    if (init?.method === 'POST') {
+      postCalls++;
+      throw new Error('network lost');
+    }
+    getCalls++;
+    if (getCalls === 1) throw new Error('temporary drop');
+    return reply({ ok: true });
+  });
+  client.setSession(tokens);
+
+  const recovered = await client.request('/restaurant/orders');
+  assert.equal(recovered.success, true);
+  assert.equal(getCalls, 2);
+
+  await assert.rejects(
+    client.request('/restaurant/products', { method: 'POST', body: {} }),
+    (error: unknown) => error instanceof ApiError && error.code === 'NETWORK',
+  );
+  assert.equal(postCalls, 1);
+
+  const hanging = new ApiClient('/api/v1', (_url, init) => {
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () =>
+        reject(new DOMException('Aborted', 'AbortError')),
+      );
+    });
+  });
+  hanging.setSession(tokens);
+  await assert.rejects(
+    hanging.request('/restaurant/profile', {
+      timeoutMs: 30,
+      retryTransient: false,
+    }),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.status === 408 &&
+      error.code === 'REQUEST_TIMEOUT',
+  );
+});

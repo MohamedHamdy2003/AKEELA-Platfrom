@@ -37,7 +37,7 @@ async function resolveTargetMap(
 
   const [avatars, restaurants, offers, products] = await Promise.all([
     db.query(
-      `SELECT avatar_url AS url FROM customer_profiles WHERE avatar_url IS NOT NULL`,
+      `SELECT cus_avatar_url AS url FROM customer_profiles WHERE cus_avatar_url IS NOT NULL`,
     ) as Promise<Array<{ url: string }>>,
     db.query(
       `SELECT rest_image_url_mobile AS url FROM restaurant_profiles WHERE rest_image_url_mobile IS NOT NULL`,

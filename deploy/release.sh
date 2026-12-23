@@ -50,11 +50,12 @@ CADDY_CONFIG_DIR="$release/deploy" docker compose -p akeela --env-file "$root/.e
 CADDY_CONFIG_DIR="$release/deploy" docker compose -p akeela --env-file "$root/.env.production" -f "$release/compose.production.yml" pull api admin restaurant delivery
 CADDY_CONFIG_DIR="$release/deploy" docker compose -p akeela --env-file "$root/.env.production" -f "$release/compose.production.yml" run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
 
-# Sync validated Caddy config into stable directory so pruning old releases never invalidates mounts.
+# Sync validated Caddy config into stable directory in-place (preserving file
+# inodes so single-file Docker bind mounts observe updates on caddy reload).
 install -d -m 0755 "$root/caddy"
 for cfg in Caddyfile routes.caddy frontend-routes.caddy; do
- cp "$release/deploy/$cfg" "$root/caddy/.$cfg.tmp"
- mv "$root/caddy/.$cfg.tmp" "$root/caddy/$cfg"
+ cat "$release/deploy/$cfg" > "$root/caddy/$cfg"
+ chmod 0644 "$root/caddy/$cfg"
 done
 export CADDY_CONFIG_DIR="$root/caddy"
 compose=(docker compose -p akeela --env-file "$root/.env.production" -f "$release/compose.production.yml")

@@ -102,22 +102,57 @@ export function SupportPhones() {
   // Delete confirmation modal state
   const [deleteTarget, setDeleteTarget] = useState<SupportPhone | null>(null);
 
+  const loadAbortRef = useRef<AbortController | null>(null);
+
   const loadPhones = useCallback(async () => {
-    setLoading(true);
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    if (!api.readCached<SupportPhone[]>('/admin/support/phones')) {
+      setLoading(true);
+    }
     setLoadError(null);
     try {
-      const res = await api.request<SupportPhone[]>('/admin/support/phones');
+      const res = await api.request<SupportPhone[]>('/admin/support/phones', {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       setPhones(res.data);
     } catch (error) {
+      if (controller.signal.aborted) return;
       setLoadError(error);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadPhones();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadPhones]);
+
+  useEffect(() => {
+    if (!loadError) return;
+    const retry = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      void loadPhones();
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [loadError, loadPhones]);
 
   const counts = useMemo(
     () => ({

@@ -136,3 +136,96 @@ test('tokenForRealtime(true) forces token refresh even for unexpired JWT', async
   assert.equal(await client.tokenForRealtime(true), 'rotated');
   assert.equal(refreshed, 1);
 });
+
+test('GET requests auto-retry once on transient network or 503 failure while POST never auto-retries', async () => {
+  let getCalls = 0;
+  let postCalls = 0;
+  const client = new ApiClient('/api/v1', 'Admin', async (url, init) => {
+    if (init?.method === 'POST') {
+      postCalls++;
+      throw new Error('socket reset');
+    }
+    getCalls++;
+    if (String(url).includes('flaky-net') && getCalls === 1) {
+      throw new Error('temporary network drop');
+    }
+    if (String(url).includes('flaky-503') && getCalls === 3) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: { code: 'SERVICE_UNAVAILABLE' },
+        }),
+        { status: 503 },
+      );
+    }
+    return reply({ ok: true });
+  });
+  client.setSession(tokens);
+
+  const netRecovered = await client.request('/admin/flaky-net');
+  assert.equal(netRecovered.success, true);
+  assert.equal(getCalls, 2);
+
+  const gatewayRecovered = await client.request('/admin/flaky-503');
+  assert.equal(gatewayRecovered.success, true);
+  assert.equal(getCalls, 4);
+
+  await assert.rejects(
+    client.request('/admin/users', { method: 'POST', body: { a: 1 } }),
+    (error: unknown) => error instanceof ApiError && error.code === 'NETWORK',
+  );
+  assert.equal(postCalls, 1);
+});
+
+test('stalled request aborts with REQUEST_TIMEOUT instead of hanging forever', async () => {
+  let attempts = 0;
+  const client = new ApiClient('/api/v1', 'Admin', (_url, init) => {
+    attempts++;
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () =>
+        reject(new DOMException('Aborted', 'AbortError')),
+      );
+    });
+  });
+  client.setSession(tokens);
+  await assert.rejects(
+    client.request('/admin/orders', {
+      timeoutMs: 30,
+      retryTransient: false,
+    }),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.status === 408 &&
+      error.code === 'REQUEST_TIMEOUT',
+  );
+  assert.equal(attempts, 1);
+});
+
+test('proactively refreshes expired JWT before sending authenticated request', async () => {
+  const expiredPayload = Buffer.from(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 30 }),
+  ).toString('base64url');
+  const freshPayload = Buffer.from(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 900 }),
+  ).toString('base64url');
+  const expiredJwt = `eyJhbGciOiJIUzI1NiJ9.${expiredPayload}.sig`;
+  const freshJwt = `eyJhbGciOiJIUzI1NiJ9.${freshPayload}.sig`;
+
+  const seen: string[] = [];
+  const client = new ApiClient('/api/v1', 'Admin', async (url, init) => {
+    const auth = (init?.headers as Record<string, string>)?.Authorization ?? '';
+    seen.push(`${String(url)}|${auth}`);
+    if (String(url).endsWith('/auth/refresh')) {
+      return reply({ ...tokens, access_token: freshJwt });
+    }
+    return reply({ ok: true });
+  });
+  client.setSession({ ...tokens, access_token: expiredJwt });
+
+  const res = await client.request('/admin/restaurants');
+  assert.equal(res.success, true);
+  assert.deepEqual(seen, [
+    '/api/v1/auth/refresh|',
+    `/api/v1/admin/restaurants|Bearer ${freshJwt}`,
+  ]);
+});

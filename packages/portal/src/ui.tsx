@@ -51,6 +51,7 @@ import logoWebp from '@akeela/brand/logo.webp';
 import brandIcon from '@akeela/brand/icon.png';
 import brandIconWebp from '@akeela/brand/icon.webp';
 import { ApiClient, ApiError, errorMessage } from './api';
+import { isChunkLoadError, reloadOnceForChunkError } from './chunk-recovery';
 import { normalizeOtpDigits, translateFieldReason } from './error-messages';
 import {
   deliveryStatusDescriptions,
@@ -523,7 +524,10 @@ export function useResource<T>(
     void api
       .request<T>(path, { signal: controller.signal })
       .then((value) => {
-        if (!controller.signal.aborted) setState({ path, result: value });
+        if (!controller.signal.aborted) {
+          setError(null);
+          setState({ path, result: value });
+        }
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(cause);
@@ -533,6 +537,40 @@ export function useResource<T>(
       });
     return () => controller.abort();
   }, [api, path, revision, tick]);
+  useEffect(() => {
+    if (!path || !error) return;
+    const isRecoverable =
+      error instanceof ApiError &&
+      (error.code === 'NETWORK' ||
+        error.code === 'REQUEST_TIMEOUT' ||
+        error.status === 502 ||
+        error.status === 503 ||
+        error.status === 504);
+    if (!isRecoverable) return;
+    const retry = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      setTick((n) => n + 1);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', retry);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', retry);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', retry);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', retry);
+      }
+    };
+  }, [path, error]);
   const cachedNow = path ? api.readCached<T>(path) : null;
   const result = state.path === path ? state.result : cachedNow;
   const isLoading =
@@ -541,6 +579,7 @@ export function useResource<T>(
     result,
     error,
     loading: isLoading,
+    active: Boolean(path),
     reload: () => setTick((n) => n + 1),
   };
 }
@@ -554,6 +593,7 @@ export function ResourceState({
     result: unknown;
     error: unknown;
     loading: boolean;
+    active?: boolean;
     reload: () => void;
   };
   children: ReactNode;
@@ -562,7 +602,7 @@ export function ResourceState({
 }) {
   if (resource.error)
     return <Failure error={resource.error} retry={resource.reload} />;
-  if (!resource.result && resource.loading)
+  if (!resource.result && (resource.loading || resource.active))
     return <>{skeleton ?? <Loading />}</>;
   if (empty)
     return (
@@ -1361,12 +1401,30 @@ export function AuthPage({
   );
 }
 export class ErrorBoundary extends Component<
-  { children: ReactNode; theme: 'admin' | 'delivery' },
+  {
+    children: ReactNode;
+    theme: 'admin' | 'delivery';
+    resetKey?: string | number;
+  },
   { failed: boolean }
 > {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    if (isChunkLoadError(error)) {
+      reloadOnceForChunkError();
+    }
+  }
+  componentDidUpdate(prevProps: {
+    children: ReactNode;
+    theme: 'admin' | 'delivery';
+    resetKey?: string | number;
+  }) {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
   }
   render() {
     if (!this.state.failed) return this.props.children;
@@ -1381,13 +1439,22 @@ export class ErrorBoundary extends Component<
           <p className="muted">
             حدث خطأ غير متوقع أثناء عرض الواجهة. أعد تحميل الصفحة للمتابعة.
           </p>
-          <button
-            className="button primary"
-            type="button"
-            onClick={() => window.location.reload()}
-          >
-            إعادة تحميل التطبيق
-          </button>
+          <div className="actions">
+            <button
+              className="button primary"
+              type="button"
+              onClick={() => window.location.reload()}
+            >
+              إعادة تحميل التطبيق
+            </button>
+            <button
+              className="button"
+              type="button"
+              onClick={() => this.setState({ failed: false })}
+            >
+              إعادة المحاولة
+            </button>
+          </div>
         </section>
       </main>
     );

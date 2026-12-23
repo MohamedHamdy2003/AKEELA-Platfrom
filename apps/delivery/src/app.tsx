@@ -207,51 +207,53 @@ function DeliveryWorkspace() {
       }}
       forceLocalLogout={forceLocalLogout}
     >
-      {route === 'home' && (
-        <Home
-          revision={analyticsRevision}
-          navigate={navigate}
-          company={company}
-        />
-      )}
-      {route === 'orders' && (
-        <OrdersBoard
-          api={api}
-          prefix="/delivery-company"
-          revision={revision}
-          delivery
-          initialStatus={ordersStatus}
-          onInitialStatusConsumed={consumeOrdersStatus}
-          dateFields={(value, change) => (
-            <ArabicDateFields value={value} change={change} />
-          )}
-          actions={(order, refresh, driver, activeDrivers) => (
-            <DeliveryActions
-              key={order.order_id}
-              order={order}
-              driver={driver}
-              activeDrivers={activeDrivers}
-              refresh={refresh}
-            />
-          )}
-        />
-      )}
-      {route === 'drivers' && <Drivers />}
-      {route === 'profile' && (
-        <CompanyProfile onUpdated={handleCompanyUpdated} />
-      )}
-      {route === 'account' && (
-        <AccountScreen
-          api={api}
-          user={user}
-          updated={setUser}
-          onPasswordChanged={() =>
-            setAuthNotice(
-              'تم تغيير كلمة المرور بنجاح. سجّل الدخول بكلمة المرور الجديدة.',
-            )
-          }
-        />
-      )}
+      <ErrorBoundary theme="delivery" resetKey={route}>
+        {route === 'home' && (
+          <Home
+            revision={analyticsRevision}
+            navigate={navigate}
+            company={company}
+          />
+        )}
+        {route === 'orders' && (
+          <OrdersBoard
+            api={api}
+            prefix="/delivery-company"
+            revision={revision}
+            delivery
+            initialStatus={ordersStatus}
+            onInitialStatusConsumed={consumeOrdersStatus}
+            dateFields={(value, change) => (
+              <ArabicDateFields value={value} change={change} />
+            )}
+            actions={(order, refresh, driver, activeDrivers) => (
+              <DeliveryActions
+                key={order.order_id}
+                order={order}
+                driver={driver}
+                activeDrivers={activeDrivers}
+                refresh={refresh}
+              />
+            )}
+          />
+        )}
+        {route === 'drivers' && <Drivers />}
+        {route === 'profile' && (
+          <CompanyProfile onUpdated={handleCompanyUpdated} />
+        )}
+        {route === 'account' && (
+          <AccountScreen
+            api={api}
+            user={user}
+            updated={setUser}
+            onPasswordChanged={() =>
+              setAuthNotice(
+                'تم تغيير كلمة المرور بنجاح. سجّل الدخول بكلمة المرور الجديدة.',
+              )
+            }
+          />
+        )}
+      </ErrorBoundary>
     </Shell>
   );
 }

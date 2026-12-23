@@ -205,14 +205,24 @@ export function Policies() {
     | null
   >(null);
 
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
   const detailReqId = useRef(0);
   const skipNextLoadIdRef = useRef<string | null>(null);
 
   const loadList = useCallback(async (preferredId?: string | null) => {
-    setListLoading(true);
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    if (!api.readCached<PolicySummary[]>('/admin/policies')) {
+      setListLoading(true);
+    }
     setListError(null);
     try {
-      const response = await api.request<PolicySummary[]>('/admin/policies');
+      const response = await api.request<PolicySummary[]>('/admin/policies', {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const items = response.data;
       setPolicies(items);
       setSelectedId((prev) => {
@@ -223,29 +233,40 @@ export function Policies() {
         return items[0]?.policy_id ?? null;
       });
     } catch (error) {
+      if (controller.signal.aborted) return;
       setListError(error);
     } finally {
-      setListLoading(false);
+      if (!controller.signal.aborted) {
+        setListLoading(false);
+      }
     }
   }, []);
 
   const loadDetail = useCallback(async (policyId: string) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
     const reqId = ++detailReqId.current;
     const cached = api.readCached<PolicyDetail>(`/admin/policies/${policyId}`);
-    if (cached) setDetail(cached.data);
-    setDetailLoading(true);
+    if (cached) {
+      setDetail(cached.data);
+      setDetailLoading(false);
+    } else {
+      setDetailLoading(true);
+    }
     setDetailError(null);
     try {
       const response = await api.request<PolicyDetail>(
         `/admin/policies/${policyId}`,
+        { signal: controller.signal },
       );
-      if (reqId !== detailReqId.current) return;
+      if (controller.signal.aborted || reqId !== detailReqId.current) return;
       setDetail(response.data);
     } catch (error) {
-      if (reqId !== detailReqId.current) return;
+      if (controller.signal.aborted || reqId !== detailReqId.current) return;
       setDetailError(error);
     } finally {
-      if (reqId === detailReqId.current) {
+      if (!controller.signal.aborted && reqId === detailReqId.current) {
         setDetailLoading(false);
       }
     }
@@ -253,7 +274,30 @@ export function Policies() {
 
   useEffect(() => {
     void loadList();
+    return () => {
+      listAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
+    };
   }, [loadList]);
+
+  useEffect(() => {
+    if (!listError) return;
+    const retry = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      void loadList();
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [listError, loadList]);
 
   useEffect(() => {
     if (!selectedId) {
